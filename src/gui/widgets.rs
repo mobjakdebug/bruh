@@ -244,7 +244,7 @@ pub fn hint(ui: &mut egui::Ui, text: &str) {
     );
 }
 
-/// The round «i» itself. `lit` while its text is showing.
+/// The round `i` icon. `lit` while its text is showing.
 pub fn info_button(ui: &mut egui::Ui, lit: bool) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), Sense::click());
     if ui.is_rect_visible(rect) {
@@ -264,7 +264,7 @@ pub fn info_button(ui: &mut egui::Ui, lit: bool) -> egui::Response {
         );
     }
     resp.on_hover_cursor(egui::CursorIcon::PointingHand)
-        .on_hover_text("Что это")
+        .on_hover_text("What is this?")
 }
 
 /// A coloured status dot, for install rows and provider rows.

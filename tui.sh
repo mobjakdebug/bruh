@@ -1,12 +1,12 @@
 #!/bin/sh
-# AI Unlocker — терминальный режим одной командой (Linux x86-64):
+# AI Unlocker terminal interface in one command (Linux x86-64):
 #
-#   curl -fsSL https://raw.githubusercontent.com/confeden/Antigravity/main/tui.sh | sh
+#   curl -fsSL https://raw.githubusercontent.com/mobjakdebug/bruh/main/tui.sh | sh
 #
-# Устанавливает последний релиз в профиль пользователя и открывает TUI.
+# Installs the latest release for the current user and opens the TUI.
 set -eu
 
-REPO="confeden/Antigravity"
+REPO="mobjakdebug/bruh"
 DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ag-unlocker"
 BIN="$DIR/ag_unlocker"
 UPDATED=
@@ -14,13 +14,13 @@ UPDATED=
 case "$(uname -m)" in
     x86_64 | amd64) ;;
     *)
-        echo "AI Unlocker собран только для x86-64, а здесь $(uname -m)." >&2
+        echo "AI Unlocker is built for x86-64 only; this system is $(uname -m)." >&2
         exit 1
         ;;
 esac
 
-# The newest tag from where /releases/latest redirects to: no API call, so no
-# rate limit on a server sharing its address with a hundred others.
+# Resolve the latest tag from the redirect target, avoiding an API request and
+# rate limits on servers sharing an address.
 TAG=""
 if URL=$(curl -fsSILo /dev/null -w '%{url_effective}' "https://github.com/$REPO/releases/latest"); then
     TAG="${URL##*/}"
@@ -30,9 +30,9 @@ VER="${TAG#[vV]}"
 case "$VER" in
     "" | *[!0-9._]*)
         if [ -x "$BIN" ]; then
-            echo "GitHub не ответил — запускаю уже скачанную версию." >&2
+            echo "GitHub did not respond; starting the already-downloaded version." >&2
         else
-            echo "Не удалось узнать последнюю версию на github.com/$REPO." >&2
+            echo "Could not determine the latest version from github.com/$REPO." >&2
             exit 1
         fi
         ;;
@@ -48,11 +48,11 @@ case "$VER" in
             }
             exit 1
         }'; then
-            echo "Устанавливаю AI Unlocker $VER…" >&2
+            echo "Installing AI Unlocker $VER…" >&2
             TMP=$(mktemp -d)
             trap 'rm -rf "$TMP"' EXIT
-            # The tag spells a fourth number with a dot (v2.24.0.1), the asset with
-            # an underscore (AG_2.24.0_1_linux.tar.gz): try both.
+            # Tags use a dotted fourth component (v2.24.0.1), while assets may
+            # use an underscore (AG_2.24.0_1_linux.tar.gz): try both formats.
             ALT=$(printf '%s\n' "$VER" | sed -E 's/^([0-9]+\.[0-9]+\.[0-9]+)\.([0-9]+)$/\1_\2/; t; s/_/./')
             NAME=""
             for cand in "$VER" "$ALT"; do
@@ -62,7 +62,7 @@ case "$VER" in
                 fi
             done
             if [ -z "$NAME" ]; then
-                echo "В релизе $TAG нет сборки для Linux." >&2
+                echo "Release $TAG does not include a Linux build." >&2
                 exit 1
             fi
             curl -fsSL "https://github.com/$REPO/releases/download/$TAG/AG_${NAME}_linux.tar.gz" -o "$TMP/setup.tar.gz"
@@ -75,8 +75,8 @@ case "$VER" in
         ;;
 esac
 
-# `curl … | sh` hands this script to sh on stdin; the program's keys come from
-# the terminal itself.
+# When piped through `sh`, this script is read from stdin. The program reads
+# keyboard input directly from the terminal.
 if [ -n "$UPDATED" ]; then
     exec "$BIN" --tui "$UPDATED" </dev/tty
 fi

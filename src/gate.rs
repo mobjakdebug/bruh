@@ -472,17 +472,44 @@ pub enum Signal {
     /// it colours must not be able to disagree with the decision the DNS layer
     /// made from the same call.
     MeasureVpn,
-    /// Diagnostic lines read from `forwarder.log` for the «Журнал» tab.
+    /// Diagnostic lines read from `forwarder.log` for the “Log” tab.
     ProxyLog(Vec<(crate::ops::Level, String)>),
 }
 
 const FORWARDER_TAIL_BYTES: u64 = 16 * 1024;
 const FORWARDER_INITIAL_LINES: usize = 25;
 
-/// Classifies one `forwarder.log` line for the «Журнал» tab without leaking secrets.
+// The relay log survives upgrades. Recognize markers written by older builds
+// so their recent entries remain visible in the English-language Log tab.
+const LEGACY_REPEAT_MARKER: &str =
+    "↑ \u{0442}\u{043e} \u{0436}\u{0435} \u{0441}\u{0430}\u{043c}\u{043e}\u{0435}";
+const LEGACY_ERROR_MARKERS: &[&str] = &[
+    "PAID \u{043e}\u{0442}\u{043a}\u{0430}\u{0437}",
+    "PAID \u{043e}\u{0431}\u{0440}\u{044b}\u{0432}",
+    "\u{0421}\u{0435}\u{0440}\u{0432}\u{0435}\u{0440} PAID \u{043e}\u{0442}\u{043a}\u{043b}\u{043e}\u{043d}\u{0438}\u{043b}",
+    "\u{041d}\u{0435}\u{0442} \u{0441}\u{0432}\u{044f}\u{0437}\u{0438} \u{0441} \u{0441}\u{0435}\u{0440}\u{0432}\u{0435}\u{0440}\u{043e}\u{043c} PAID",
+    "\u{043e}\u{0431}\u{0440}\u{044b}\u{0432} \u{0441}\u{043e}\u{0435}\u{0434}\u{0438}\u{043d}\u{0435}\u{043d}\u{0438}\u{044f} \u{043f}\u{0440}\u{0438} \u{043e}\u{0442}\u{0432}\u{0435}\u{0442}\u{0435} \u{043c}\u{043e}\u{0434}\u{0435}\u{043b}\u{0438}",
+];
+const LEGACY_WARNING_MARKERS: &[&str] = &[
+    "\u{043e}\u{0442}\u{043b}\u{043e}\u{0436}\u{0435}\u{043d} \u{043d}\u{0430}",
+    "\u{0441}\u{0432}\u{043e}\u{0439} \u{043f}\u{0440}\u{043e}\u{043a}\u{0441}\u{0438}:",
+    "\u{0447}\u{0435}\u{0440}\u{0435}\u{0437} VPN \u{043d}\u{0435} \u{043e}\u{0442}\u{0432}\u{0435}\u{0447}\u{0430}\u{0435}\u{0442}",
+    "\u{041f}\u{0440}\u{043e}\u{0432}\u{0435}\u{0440}\u{043a}\u{0430} \u{0441}\u{0440}\u{043e}\u{043a}\u{0430} \u{043b}\u{0438}\u{0446}\u{0435}\u{043d}\u{0437}\u{0438}\u{0438} PAID",
+    "\u{043c}\u{0438}\u{043c}\u{043e} \u{043e}\u{0431}\u{0445}\u{043e}\u{0434}\u{0430}",
+];
+const LEGACY_OK_MARKER: &str = "\u{043c}\u{043e}\u{0434}\u{0435}\u{043b}\u{044c} \u{043e}\u{0442}\u{0432}\u{0435}\u{0442}\u{0438}\u{043b}\u{0430}";
+const LEGACY_INFO_MARKER: &str = concat!(
+    "\u{043c}\u{0430}\u{0440}\u{0448}\u{0440}\u{0443}\u{0442} ",
+    "\u{0433}\u{0435}\u{0439}\u{0442}-\u{0445}\u{043e}\u{0441}\u{0442}\u{043e}\u{0432}:",
+);
+
+/// Classifies one `forwarder.log` line for the “Log” tab without leaking secrets.
 pub fn classify_forwarder_line(raw: &str) -> Option<(crate::ops::Level, String)> {
     let trimmed = raw.trim();
-    if trimmed.is_empty() || trimmed.contains("↑ то же самое") {
+    if trimmed.is_empty()
+        || trimmed.contains("↑ same message")
+        || trimmed.contains(LEGACY_REPEAT_MARKER)
+    {
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
@@ -498,26 +525,41 @@ pub fn classify_forwarder_line(raw: &str) -> Option<(crate::ops::Level, String)>
     {
         return None;
     }
-    let level = if trimmed.contains("PAID отказ")
-        || trimmed.contains("PAID обрыв")
-        || trimmed.contains("Сервер PAID отклонил")
-        || trimmed.contains("Нет связи с сервером PAID")
-        || trimmed.contains("обрыв соединения при ответе модели")
+    let level = if trimmed.contains("PAID refusal")
+        || trimmed.contains("PAID disconnect")
+        || trimmed.contains("PAID server rejected")
+        || trimmed.contains("Could not connect to the PAID server")
+        || trimmed.contains("Connection dropped during model response")
         || trimmed.contains("not started:")
+        || LEGACY_ERROR_MARKERS
+            .iter()
+            .any(|marker| trimmed.contains(marker))
     {
         crate::ops::Level::Err
     } else if trimmed.contains("region-400")
-        || trimmed.contains("отложен на")
-        || trimmed.contains("свой прокси:")
-        || trimmed.contains("через VPN не отвечает")
-        || trimmed.contains("Проверка срока лицензии PAID")
+        || trimmed.contains("deferred for")
+        || trimmed.contains("own proxy:")
+        || trimmed.contains("does not respond through the VPN")
+        || trimmed.contains("VPN exit does not bypass the gate")
+        || trimmed.contains("error 400 occurs there")
+        || trimmed.contains("custom proxy is not responding")
+        || trimmed.contains("custom proxy exits in")
+        || trimmed.contains("Could not check the PAID license expiration")
         || trimmed.contains("PASSTHROUGH")
-        || trimmed.contains("мимо обхода")
+        || trimmed.contains("outside the bypass")
+        || LEGACY_WARNING_MARKERS
+            .iter()
+            .any(|marker| trimmed.contains(marker))
     {
         crate::ops::Level::Warn
-    } else if trimmed.contains("модель ответила") {
+    } else if trimmed.contains("Model responded") || trimmed.contains(LEGACY_OK_MARKER) {
         crate::ops::Level::Ok
-    } else if trimmed.contains("маршрут гейт-хостов:") || trimmed.contains("PAID -> ") {
+    } else if trimmed.contains("gate-host route:")
+        || trimmed.contains("PAID -> ")
+        || trimmed.contains("VPN exits in")
+        || trimmed.contains("custom proxy now exits in")
+        || trimmed.contains(LEGACY_INFO_MARKER)
+    {
         crate::ops::Level::Info
     } else {
         return None;
@@ -692,8 +734,8 @@ fn watch(tx: Sender<Signal>, wake: Box<dyn Fn() + Send>) {
             // A scan that finds nothing does not disprove what the last one
             // found. The tail read is bounded (`HISTORY_TAIL`), so a client
             // writing hard can push a refusal that is still inside `RECENT` out
-            // of the bytes we look at - and flipping from "поймана" to "не
-            // встречалась" on that is a positive claim about the part of the
+            // of the bytes we look at - and flipping from "seen" to "not
+            // seen" on that is a positive claim about the part of the
             // file nobody read. Only time retires a sighting, below.
             let h = crate::ls_log::history(&logs, RECENT, ANSWER_RECENT);
             let at = Instant::now();
@@ -930,7 +972,7 @@ mod tests {
     fn the_relays_record_counts_as_changed_only_where_it_shows() {
         let base = Report {
             at: 1_000,
-            route: "напрямую".into(),
+            route: "direct".into(),
             ..Report::default()
         };
         let later = Report {
@@ -939,7 +981,7 @@ mod tests {
         };
         assert!(base.same_state_as(&later));
         let rerouted = Report {
-            route: "релей".into(),
+            route: "relay".into(),
             ..base.clone()
         };
         assert!(!base.same_state_as(&rerouted));
@@ -951,7 +993,7 @@ mod tests {
             last_400: Some(Episode {
                 at: 1_010,
                 count: 1,
-                acted: "маршрут отложен".into(),
+                acted: "route deferred".into(),
                 ..Episode::default()
             }),
             ..base.clone()
@@ -1059,7 +1101,11 @@ mod tests {
             ..r.clone()
         }
         .cut_off());
-        assert!(!Report { started_at: 0, ..r.clone() }.cut_off());
+        assert!(!Report {
+            started_at: 0,
+            ..r.clone()
+        }
+        .cut_off());
         assert!(!Report {
             free_probes_paused: true,
             ..r
@@ -1070,19 +1116,65 @@ mod tests {
     #[test]
     fn forwarder_line_classification_and_delta_reader_skip_secrets() {
         assert_eq!(
-            classify_forwarder_line("22:50:57 proxy        PAID отказ [conn=abc123] host=daily-cloudcode-pa.googleapis.com:443 via=eu1-aiu.nova-app.eu:443 stage=pre_connect_status status=503 reason=store_timeout — Сбой проверки лицензии на Витрине (503)").map(|(l, _)| l),
+            classify_forwarder_line(
+                "22:50:57 proxy        PAID refusal [conn=abc123] host=daily-cloudcode-pa.googleapis.com:443 via=eu1-aiu.nova-app.eu:443 stage=pre_connect_status status=503 reason=store_timeout — Storefront license check failed (503)",
+            )
+            .map(|(l, _)| l),
             Some(crate::ops::Level::Err)
         );
         assert_eq!(
-            classify_forwarder_line("22:50:58 proxy        PAID обрыв после CONNECT [conn=abc123] host=daily-cloudcode-pa.googleapis.com:443 stage=tunnel reason=upstream_eof").map(|(l, _)| l),
+            classify_forwarder_line("22:50:58 proxy        PAID disconnect after CONNECT [conn=abc123] host=daily-cloudcode-pa.googleapis.com:443 stage=tunnel reason=upstream_eof").map(|(l, _)| l),
             Some(crate::ops::Level::Err)
         );
         assert_eq!(
-            classify_forwarder_line("23:07:31 proxy        модель ответила (x1) — маршрут «сервер режима PAID»").map(|(l, _)| l),
+            classify_forwarder_line(
+                "23:07:31 proxy        Model responded (x1) — route “PAID server”"
+            )
+            .map(|(l, _)| l),
             Some(crate::ops::Level::Ok)
         );
-        assert!(classify_forwarder_line("22:50:00 proxy        Proxy-Authorization: Device SECRET.PROOF").is_none());
-        assert!(classify_forwarder_line("22:50:01 proxy        ↑ то же самое ещё 2 раз").is_none());
+        for warning in [
+            "00:00:01 proxy        custom proxy is not responding: timeout",
+            "00:00:01 proxy        custom proxy exits in RU — this is a blocked region",
+            "00:00:01 proxy        VPN exit does not bypass the gate — address substitution forced on",
+            "00:00:01 proxy        VPN exits in RU — error 400 occurs there, so this route is not used",
+            "00:00:01 proxy        Could not check the PAID license expiration: timeout",
+        ] {
+            assert_eq!(
+                classify_forwarder_line(warning).map(|(level, _)| level),
+                Some(crate::ops::Level::Warn),
+                "{warning}"
+            );
+        }
+        assert_eq!(
+            classify_forwarder_line(
+                "00:00:01 proxy        custom proxy now exits in NL — using it again"
+            )
+            .map(|(level, _)| level),
+            Some(crate::ops::Level::Info)
+        );
+        let legacy_refusal = concat!(
+            "22:50:57 proxy        PAID ",
+            "\u{043e}\u{0442}\u{043a}\u{0430}\u{0437}",
+            " [conn=old]",
+        );
+        assert_eq!(
+            classify_forwarder_line(legacy_refusal).map(|(l, _)| l),
+            Some(crate::ops::Level::Err)
+        );
+        let legacy_repeat = concat!(
+            "22:50:01 proxy        ↑ ",
+            "\u{0442}\u{043e} \u{0436}\u{0435} \u{0441}\u{0430}\u{043c}\u{043e}\u{0435}",
+        );
+        assert!(classify_forwarder_line(legacy_repeat).is_none());
+        assert!(classify_forwarder_line(
+            "22:50:00 proxy        Proxy-Authorization: Device SECRET.PROOF"
+        )
+        .is_none());
+        assert!(classify_forwarder_line(
+            "22:50:01 proxy        ↑ same message repeated 2 more times"
+        )
+        .is_none());
 
         let dir = std::env::temp_dir().join(format!("ag-gate-fwd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1099,9 +1191,12 @@ mod tests {
         assert_eq!(first[0].0, crate::ops::Level::Info);
         assert!(read_forwarder_delta(&log_file, &mut offset).is_empty());
 
-        let mut f = std::fs::OpenOptions::new().append(true).open(&log_file).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log_file)
+            .unwrap();
         use std::io::Write;
-        writeln!(f, "00:00:02 proxy        PAID обрыв после CONNECT [conn=c1] stage=tunnel reason=upstream_eof").unwrap();
+        writeln!(f, "00:00:02 proxy        PAID disconnect after CONNECT [conn=c1] stage=tunnel reason=upstream_eof").unwrap();
         let second = read_forwarder_delta(&log_file, &mut offset);
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].0, crate::ops::Level::Err);

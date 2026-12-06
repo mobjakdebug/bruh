@@ -211,7 +211,8 @@ mod tests {
             b"/* hdr */\nconsole.log('orig');"
         );
 
-        let unchanged = rewrite_asar_entry(&asar_path, "src/main.js", |orig| Ok(orig.to_vec())).unwrap();
+        let unchanged =
+            rewrite_asar_entry(&asar_path, "src/main.js", |orig| Ok(orig.to_vec())).unwrap();
         assert!(!unchanged);
 
         let _ = fs::remove_dir_all(&dir);
@@ -278,7 +279,15 @@ fn rebuild_asar_node(
             } else {
                 format!("{rel_prefix}/{name}")
             };
-            rebuild_asar_node(child, &next_rel, target_rel, payload, blobs, cur_offset, transformed)?;
+            rebuild_asar_node(
+                child,
+                &next_rel,
+                target_rel,
+                payload,
+                blobs,
+                cur_offset,
+                transformed,
+            )?;
         }
         return Ok(());
     }
@@ -315,8 +324,14 @@ fn rebuild_asar_node(
     let obj = node
         .as_object_mut()
         .ok_or_else(|| format!("ASAR: invalid node for {rel_prefix}"))?;
-    obj.insert("offset".into(), serde_json::Value::String(cur_offset.to_string()));
-    obj.insert("size".into(), serde_json::Value::Number((chunk.len() as u64).into()));
+    obj.insert(
+        "offset".into(),
+        serde_json::Value::String(cur_offset.to_string()),
+    );
+    obj.insert(
+        "size".into(),
+        serde_json::Value::Number((chunk.len() as u64).into()),
+    );
     *cur_offset += chunk.len() as u64;
     blobs.push(chunk);
     Ok(())

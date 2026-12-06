@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
-# Installs AI Unlocker into the GNOME/KDE application menu, so from then
-# on it launches with a normal double-click from Activities/the app grid - no
-# terminal, no commands. Everything lands under the home dir; no root needed to
-# install (root is asked for only at patch time, by the launcher).
+# Install AI Unlocker in the GNOME/KDE applications menu. After installation,
+# launch it with a normal double-click from Activities or the app grid — no
+# terminal or commands are needed. Everything stays under the home directory;
+# root is requested only when a patch needs to be written.
 set -eu
 
 SRC="$(cd "$(dirname "$(readlink -f "${BASH_SOURCE[0]}")")" && pwd)"
@@ -10,7 +10,7 @@ APP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/ag-unlocker"
 DESKTOP_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
 
 if [ -n "${SUDO_USER:-}" ] && [ "$(id -u)" -eq 0 ]; then
-    echo 'Запустите установщик под своим пользователем, без sudo.' >&2
+    echo 'Run the installer as your regular user, without sudo.' >&2
     exit 1
 fi
 
@@ -39,7 +39,7 @@ cat >"$DESKTOP_TMP" <<EOF
 Type=Application
 Version=1.0
 Name=AI Unlocker
-Comment=Разблокировать Antigravity 2.0 / IDE / CLI
+Comment=Antigravity 2.0 / IDE / CLI compatibility utility
 Exec=bash "$EXEC_PATH"
 $ICON_LINE
 Terminal=false
@@ -54,7 +54,7 @@ fi
 mv -fT "$DESKTOP_TMP" "$DESKTOP_FILE"
 mv -fT "$STAGE/ag_unlocker" "$APP_DIR/ag_unlocker"
 
-# Mark trusted where the toolkit supports it, and refresh the menu database.
+# Mark trusted where supported, and refresh the applications menu database.
 gio set "$DESKTOP_FILE" metadata::trusted true 2>/dev/null || true
 update-desktop-database "$DESKTOP_DIR" 2>/dev/null || true
 
@@ -63,9 +63,9 @@ if [ "${1:-}" = --update ]; then
 fi
 
 echo
-echo "Готово. «AI Unlocker» добавлен в меню приложений."
-echo "Запускайте его двойным кликом из списка программ (Activities / app grid)."
+echo 'Done. AI Unlocker has been added to your applications menu.'
+echo 'Launch it with a double-click from the applications list (Activities / app grid).'
 echo
 if [ -t 0 ]; then
-    read -r -p "Нажмите Enter для выхода..." _ || true
+    read -r -p 'Press Enter to exit...' _ || true
 fi

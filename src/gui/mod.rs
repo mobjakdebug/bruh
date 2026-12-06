@@ -13,10 +13,10 @@ pub(crate) mod status;
 #[cfg(debug_assertions)]
 mod store_test;
 mod theme;
+mod update_controls;
 mod widgets;
 #[cfg(windows)]
 mod windows_controls;
-mod update_controls;
 
 use eframe::egui;
 use std::sync::mpsc::{channel, Receiver};
@@ -87,7 +87,7 @@ pub struct App {
     providers_local: Vec<crate::ops::ProviderRow>,
     /// True between picking a row up and the worker acknowledging the new order.
     providers_reordering: bool,
-    /// When «Добавить анлокер в исключения VPN» last copied the path: the
+    /// When “Add AI Unlocker to VPN exclusions” last copied the path: the
     /// button says so for a few seconds.
     vpn_path_copied: Option<std::time::Instant>,
     path_dialog: Option<String>,
@@ -294,9 +294,8 @@ impl eframe::App for App {
         if self.last_icon_dark != Some(dark) {
             self.last_icon_dark = Some(dark);
             if let Some(ico) = icon::window_icon_for_theme(dark) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Icon(Some(
-                    std::sync::Arc::new(ico),
-                )));
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(ico))));
             }
         }
 
@@ -322,9 +321,9 @@ impl eframe::App for App {
                             .as_ref()
                             .is_some_and(|s| !s.paid_restart_needed.is_empty());
                     if should_poll_restart {
-                        let due = self.last_paid_restart_check.is_none_or(|at| {
-                            at.elapsed() >= std::time::Duration::from_secs(2)
-                        });
+                        let due = self
+                            .last_paid_restart_check
+                            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
                         if due {
                             self.last_paid_restart_check = Some(std::time::Instant::now());
                             self.worker.send(Cmd::RefreshPaidRestart);
@@ -347,9 +346,11 @@ impl eframe::App for App {
             }
             Screen::Deactivated => {
                 egui::CentralPanel::default().show(ui, |ui| {
-                    ui.heading("Анлокер полностью деактивирован");
-                    ui.label("Патчи, обход ошибки 400 и фоновые службы удалены.");
-                    if ui.button("Закрыть").clicked() {
+                    ui.heading("AI Unlocker is fully deactivated");
+                    ui.label(
+                        "Patches, error 400 bypass, and background services have been removed.",
+                    );
+                    if ui.button("Close").clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }
                 });
@@ -412,7 +413,7 @@ pub fn run() -> Result<(), String> {
             Err(e @ eframe::Error::WinitEventLoop(_)) => {
                 renderer::forget();
                 return Err(format!(
-                    "нет доступа к графическому дисплею: {}",
+                    "no access to a graphical display: {}",
                     without_source_location(&e.to_string())
                 ));
             }
@@ -424,7 +425,7 @@ pub fn run() -> Result<(), String> {
     // says more about this start (a session with no desktop) than about the
     // machine, so the next start gets the whole chain again.
     renderer::forget();
-    Err(format!("не удалось открыть окно ({})", failures.join("; ")))
+    Err(format!("could not open a window ({})", failures.join("; ")))
 }
 
 /// winit's `os error at <file>.rs:<line>: <what>` is for its own developers;

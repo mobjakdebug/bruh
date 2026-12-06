@@ -54,7 +54,7 @@ pub fn startup(enabled: Option<bool>) -> Result<bool, String> {
     match run(&mut cmd, Duration::from_secs(12))?.trim() {
         "on" => Ok(true),
         "off" => Ok(false),
-        _ => Err("Windows вернула неизвестное состояние автозапуска".into()),
+        _ => Err("Windows returned an unknown startup state".into()),
     }
 }
 
@@ -78,8 +78,7 @@ fn powershell(script: &str) -> Command {
 }
 
 fn run(cmd: &mut Command, timeout: Duration) -> Result<String, String> {
-    let out =
-        crate::utils::bounded_output(cmd, timeout).ok_or("Команда Windows не ответила вовремя")?;
+    let out = crate::utils::bounded_output(cmd, timeout).ok_or("Windows command timed out")?;
     if out.status.success() {
         return Ok(String::from_utf8_lossy(&out.stdout).into_owned());
     }
@@ -148,7 +147,11 @@ fn installer_asset(release: &ReleaseInfo) -> Option<(&ReleaseAsset, &str)> {
 pub fn can_install(release: &ReleaseInfo) -> bool {
     installed_exe()
         .and_then(|path| path.canonicalize().ok())
-        .zip(std::env::current_exe().ok().and_then(|path| path.canonicalize().ok()))
+        .zip(
+            std::env::current_exe()
+                .ok()
+                .and_then(|path| path.canonicalize().ok()),
+        )
         .is_some_and(|(installed, running)| installed == running)
         && installer_asset(release).is_some()
 }
@@ -166,7 +169,7 @@ impl PreparedUpdate {
 
     pub fn launch(mut self) -> Result<(), String> {
         let previous = std::env::current_exe().map_err(|error| error.to_string())?;
-        let installed = installed_exe().ok_or("Windows не сообщила путь профиля пользователя")?;
+        let installed = installed_exe().ok_or("Windows did not provide the user profile path")?;
         let mut command = powershell(INSTALL);
         command
             .env("AI_UNLOCKER_UPDATE_FILE", self.package())
@@ -194,8 +197,8 @@ impl Drop for PreparedUpdate {
 }
 
 pub fn prepare(release: &ReleaseInfo) -> Result<PreparedUpdate, String> {
-    let (asset, digest) =
-        installer_asset(release).ok_or("Для версии нет проверяемого установщика Windows")?;
+    let (asset, digest) = installer_asset(release)
+        .ok_or("No verifiable Windows installer is available for this version")?;
     let folder = update::staging_path_in(&std::env::temp_dir())?;
     fs::create_dir(&folder).map_err(|error| error.to_string())?;
     let update = PreparedUpdate {
@@ -208,8 +211,10 @@ pub fn prepare(release: &ReleaseInfo) -> Result<PreparedUpdate, String> {
         .env("AI_UNLOCKER_DOWNLOAD_URL", &asset.browser_download_url)
         .env("AI_UNLOCKER_UPDATE_FILE", update.package());
     run(&mut download, Duration::from_secs(105))?;
-    if !update::valid_package(&update.package(), asset.size, digest, b"MZ").map_err(|err| err.to_string())? {
-        return Err("Размер или SHA-256 установщика не совпадает с GitHub Releases".into());
+    if !update::valid_package(&update.package(), asset.size, digest, b"MZ")
+        .map_err(|err| err.to_string())?
+    {
+        return Err("Installer size or SHA-256 does not match the GitHub release".into());
     }
     Ok(update)
 }

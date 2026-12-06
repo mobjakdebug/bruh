@@ -16,12 +16,12 @@ use rustls::{ClientConfig, ClientConnection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const RELEASES_LATEST_URL: &str = "https://github.com/confeden/Antigravity/releases/latest";
+pub const RELEASES_LATEST_URL: &str = "https://github.com/mobjakdebug/bruh/releases/latest";
 pub const UPDATED_FLAG: &str = "--updated";
 #[cfg(any(unix, test))]
 pub const HANDOFF_FLAG: &str = "--finish-app-update";
 const API_HOST: &str = "api.github.com";
-const API_PATH: &str = "/repos/confeden/Antigravity/releases/latest";
+const API_PATH: &str = "/repos/mobjakdebug/bruh/releases/latest";
 const CHECK_INTERVAL: Duration = Duration::from_secs(8 * 60 * 60);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -89,12 +89,22 @@ impl ReleaseInfo {
 }
 
 fn version_parts(version: &str) -> Option<[u64; 4]> {
-    let clean = version.trim().strip_prefix(['v', 'V']).unwrap_or(version.trim());
-    let (base, build) = clean.split_once('_').map_or((clean, None), |(base, build)| (base, Some(build)));
+    let clean = version
+        .trim()
+        .strip_prefix(['v', 'V'])
+        .unwrap_or(version.trim());
+    let (base, build) = clean
+        .split_once('_')
+        .map_or((clean, None), |(base, build)| (base, Some(build)));
     let mut parts = base.split('.');
     let mut numbers = [0; 4];
-    let number = |value: &str| value.bytes().all(|b| b.is_ascii_digit())
-        .then(|| value.parse::<u64>().ok()).flatten();
+    let number = |value: &str| {
+        value
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| value.parse::<u64>().ok())
+            .flatten()
+    };
     for field in &mut numbers[..3] {
         *field = number(parts.next()?)?;
     }
@@ -131,7 +141,10 @@ pub fn asset_versions(release: &ReleaseInfo) -> Vec<String> {
     }
 }
 
-pub fn verified_asset<'a>(release: &'a ReleaseInfo, name: &str) -> Option<(&'a ReleaseAsset, &'a str)> {
+pub fn verified_asset<'a>(
+    release: &'a ReleaseInfo,
+    name: &str,
+) -> Option<(&'a ReleaseAsset, &'a str)> {
     let releases = RELEASES_LATEST_URL.strip_suffix("/latest")?;
     let expected = format!("{releases}/download/{}/{name}", release.tag_name);
     let asset = release.assets.iter().find(|asset| {
@@ -164,7 +177,7 @@ pub fn staging_path_in(directory: &Path) -> Result<PathBuf, String> {
     rustls::crypto::ring::default_provider()
         .secure_random
         .fill(&mut nonce)
-        .map_err(|_| "Не удалось создать временный каталог обновления")?;
+        .map_err(|_| "Could not create a temporary update directory")?;
     Ok(directory.join(format!("ai-unlocker-update-{}", hex::encode(nonce))))
 }
 
@@ -338,7 +351,10 @@ pub fn spawn_watch(tx: std::sync::mpsc::Sender<Option<ReleaseInfo>>, wake: Box<d
         .spawn(move || loop {
             match fetch_latest_release() {
                 Ok(release) => {
-                    if tx.send(release.is_newer_than_current().then_some(release)).is_err() {
+                    if tx
+                        .send(release.is_newer_than_current().then_some(release))
+                        .is_err()
+                    {
                         return;
                     }
                     wake();
@@ -384,8 +400,8 @@ mod tests {
     fn test_release_json_deserialization() {
         let sample = r#"{
             "tag_name": "v2.11.0_4",
-            "html_url": "https://github.com/confeden/Antigravity/releases/tag/v2.11.0_4",
-            "name": "Релиз v2.11.0_4",
+            "html_url": "https://github.com/mobjakdebug/bruh/releases/tag/v2.11.0_4",
+            "name": "Release v2.11.0_4",
             "draft": false,
             "prerelease": false,
             "published_at": "2026-09-02T19:02:18Z",

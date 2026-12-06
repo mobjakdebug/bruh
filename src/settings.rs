@@ -105,7 +105,7 @@ pub struct Settings {
 
     /// The user's own DNS server(s) for the bypass: IPv4 addresses separated by
     /// spaces, commas or semicolons. They join the pool as one more provider
-    /// («свой DNS»): raced with the others, every answer judged against the
+    /// (“Custom DNS”): raced with the others, every answer judged against the
     /// reference resolver, so a server that does not substitute the gate hosts
     /// costs nothing. Empty means the slot is unused.
     #[serde(default)]
@@ -501,7 +501,6 @@ pub fn group_key() -> String {
 pub fn debug_route() -> String {
     cached().debug_route.clone()
 }
-
 
 #[cfg(test)]
 mod tests {

@@ -293,7 +293,7 @@ fn classify_client(phys: u32, tunnel: u32, ours: u32) -> ClientEgress {
         // Named rather than rounded to one of them: `vpn_verdict` treats it as
         // "not in the tunnel" (the rules are needed by the half that is out,
         // which is the same reason `Physical` does), while the window must not
-        // tell anyone "трафик идёт мимо VPN" about traffic that is half in it.
+        // tell anyone "traffic bypasses the VPN" about traffic that is half in it.
         (p, t, _) if p > 0 && t > 0 => ClientEgress::Mixed,
         // One socket off the tunnel is enough. That traffic faces the gate
         // whatever the rest of it does, so the rules are needed either way, and
@@ -355,7 +355,11 @@ pub fn vpn_verdict(egress: Option<&Egress>) -> (bool, ClientEgress) {
 /// than by prefix alone, so a route stranded on an adapter the machine no longer
 /// uses goes too; netsh cleans up whatever the cmdlet could not.
 pub fn remove_legacy_routes_checked() -> Result<(), String> {
-    let list = LEGACY_PINNED_PREFIXES.iter().map(|p| format!("'{p}'")).collect::<Vec<_>>().join(",");
+    let list = LEGACY_PINNED_PREFIXES
+        .iter()
+        .map(|p| format!("'{p}'"))
+        .collect::<Vec<_>>()
+        .join(",");
     let script = format!(
         "$ErrorActionPreference='Stop'; \
          foreach ($store in @('ActiveStore','PersistentStore')) {{ \
@@ -364,7 +368,9 @@ pub fn remove_legacy_routes_checked() -> Result<(), String> {
          }}"
     );
     let out = powershell(&script).ok_or("legacy route removal timed out")?;
-    if out.status.success() { Ok(()) } else {
+    if out.status.success() {
+        Ok(())
+    } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
 }
@@ -424,7 +430,7 @@ mod tests {
         // The state a patched client with the proxy route on is normally in:
         // every connection it holds is to our own listener. Measured on the
         // owner's machine, where this used to read as `Unknown` and the window
-        // said «Antigravity ещё ничего не запрашивал» about a client that was
+        // said “Antigravity has not requested anything yet” about a client that was
         // being refused by the gate at that very moment.
         assert_eq!(client("0|0|10|0|0"), ClientEgress::ViaLocalProxy);
         // Its own traffic still outranks that: those sockets do face the gate.
@@ -560,16 +566,12 @@ mod tests {
         let reading = read();
         let (stand_down, _) = vpn_verdict(eg.as_ref());
         println!(
-            "vpn_active: {}\nclient:     {:?}\nслужба:     {:?}\nstand down: {}  (правила DNS {})",
+            "vpn_active: {}\nclient:     {:?}\nservice:    {:?}\nstand down: {}  (DNS rules {})",
             eg.as_ref().is_some_and(|e| e.vpn_active),
             reading.client,
             reading.relay,
             stand_down,
-            if stand_down {
-                "НЕ ставятся"
-            } else {
-                "ставятся"
-            }
+            if stand_down { "NOT applied" } else { "applied" }
         );
     }
 

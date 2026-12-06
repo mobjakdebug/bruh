@@ -207,14 +207,7 @@ fn tcp_owner_pid(class: u32, matches: impl Fn(&[u32]) -> bool) -> Option<u32> {
 
     let mut size = 0u32;
     unsafe {
-        GetExtendedTcpTable(
-            std::ptr::null_mut(),
-            &mut size,
-            0,
-            AF_INET,
-            class,
-            0,
-        );
+        GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, AF_INET, class, 0);
     }
     // A little slack: the table can grow between the two calls.
     let mut buf = vec![0u32; (size as usize / 4) + 64];
@@ -330,7 +323,7 @@ fn process_name(pid: u32) -> Option<String> {
     // PID 4 is the kernel: a listener it owns is HTTP.sys, i.e. IIS or a
     // service that registered a URL with it. Its name would say nothing.
     if pid == 4 {
-        return Some("служба Windows HTTP (IIS или похожая)".to_string());
+        return Some("Windows HTTP service (IIS or similar)".to_string());
     }
     if let Some(path) = process_image(pid) {
         return path

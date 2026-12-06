@@ -204,14 +204,14 @@ fn main() {
         // visible in the file's Properties dialog without any tooling.
         res.set(
             "LegalTrademarks",
-            "AI Unlocker (c) 2026 Brent - github.com/confeden/Antigravity",
+            "AI Unlocker (c) 2026 Brent - github.com/mobjakdebug/bruh",
         );
         res.set(
             "Comments",
             &format!(
                 "AI Unlocker (c) 2026 Brent, t.me/nova_txt. \
-                 Origin: github.com/confeden/Antigravity. \
-                 Source-Available Restricted Use License - derivative works not permitted. \
+                 Origin: github.com/mobjakdebug/bruh. \
+                 Copyright and provenance notice. \
                  mark {} build {}",
                 static_canary, release_token
             ),

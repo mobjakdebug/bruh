@@ -334,14 +334,14 @@ impl ListenerGuard {
         let ca = crate::proxy::ca_cert_path().to_string_lossy().to_string();
         match crate::endpoint::remove_proxy_if_ours(&url, &ca) {
             Ok(true) => log(&format!(
-                "прокси {} не отвечает {} с — переменная {} снята",
+                "Proxy {} did not respond for {} s — removed environment variable {}",
                 url,
                 LISTENER_DEAD_AFTER * LISTENER_CHECK_EVERY * POLL.as_secs() as u32,
                 crate::endpoint::PROXY_ENV_VAR
             )),
             Ok(false) => {}
             Err(e) => log(&format!(
-                "не удалось снять {}: {}",
+                "Could not remove {}: {}",
                 crate::endpoint::PROXY_ENV_VAR,
                 e
             )),
@@ -353,9 +353,9 @@ impl ListenerGuard {
 fn reopen_app(st: &mut FileState) {
     if let Some(app) = st.reopen.take() {
         match patch_binary::launch_app(&app) {
-            Ok(()) => log(&format!("Antigravity запущен снова: {}", show(&app))),
+            Ok(()) => log(&format!("Antigravity restarted: {}", show(&app))),
             Err(e) => log(&format!(
-                "Antigravity не удалось запустить: {} - {}",
+                "Could not launch Antigravity: {} - {}",
                 show(&app),
                 e
             )),
@@ -477,10 +477,13 @@ fn inspect(target: &Path, st: &mut FileState) {
             // the case it addresses.
             let looks_locked = {
                 let low = e.to_lowercase();
+                // Windows formats these messages in the OS display language.
+                // Keep the Russian forms for existing installs that still run
+                // a Russian-language Windows image.
                 low.contains("used by another process")
-                    || low.contains("занят")
+                    || low.contains("\u{0437}\u{0430}\u{043d}\u{044f}\u{0442}")
                     || low.contains("access is denied")
-                    || low.contains("отказано в доступе")
+                    || low.contains("\u{043e}\u{0442}\u{043a}\u{0430}\u{0437}\u{0430}\u{043d}\u{043e} \u{0432} \u{0434}\u{043e}\u{0441}\u{0442}\u{0443}\u{043f}\u{0435}")
                     || low.contains("os error 32")
                     || low.contains("os error 33")
             };
@@ -497,7 +500,7 @@ fn inspect(target: &Path, st: &mut FileState) {
                 if st.blocked == MAX_LAUNCH_HOLDS {
                     st.blocked += 1;
                     log(&format!(
-                        "файл занят не Antigravity - оставляю как есть: {}",
+                        "File is locked by a process other than Antigravity — leaving it unchanged: {}",
                         show(target)
                     ));
                 }
@@ -506,7 +509,7 @@ fn inspect(target: &Path, st: &mut FileState) {
             st.blocked += 1;
             st.blocked_for = Some(cur);
             log(&format!(
-                "закрываю запущенный Antigravity, чтобы применить патч ({}/{}): {}",
+                "Closing running Antigravity to apply the patch ({}/{}): {}",
                 st.blocked,
                 MAX_LAUNCH_HOLDS,
                 show(target)
@@ -620,7 +623,7 @@ fn show(p: &Path) -> String {
 /// has somewhere to look. Truncated rather than rotated - nothing here is worth
 /// keeping across sessions.
 ///
-/// Stamped, like the relay's: an unstamped «patched» cannot be lined up against
+/// Stamped, like the relay's: an unstamped `patched` cannot be lined up against
 /// the moment a file changed, and that is the one question this log is read for.
 /// Never from a test - the file is the *installed* watchdog's, and the wiring
 /// tests below used to append their temp paths to it (G51's twin).
@@ -701,8 +704,9 @@ mod tests {
 
         // `binary_targets` finds it.
         let found = targets(&inst);
+        let expected = fs::canonicalize(&agy).unwrap();
         assert!(
-            found.contains(&agy),
+            found.contains(&agy) || found.contains(&expected),
             "agy.exe must be a target: {:?}",
             found
         );

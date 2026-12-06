@@ -509,7 +509,8 @@ mod tests {
 
     #[test]
     fn shortcut_is_retargeted_and_restored() {
-        let dir = std::env::temp_dir().join(format!("agu-shortcut-{}", std::process::id()));
+        let dir = std::path::PathBuf::from(std::env::var_os("LOCALAPPDATA").unwrap())
+            .join(format!("agu-shortcut-{}", std::process::id()));
         std::fs::create_dir(&dir).unwrap();
         let script = format!(
             r#"$ErrorActionPreference='Stop'; $dir='{}'; $flag='{SHORTCUT_FLAG}';
@@ -522,8 +523,11 @@ $link.TargetPath=$app; $link.WorkingDirectory=$dir; $link.Description='fixture';
 $enable=$true;
 & {{ {SHORTCUT_SCRIPT} }}
 $link=$shell.CreateShortcut($path);
-if ($link.TargetPath -ne $helper -or $link.Arguments -ne ($flag + ' "' + $app + '"') -or
-    $link.WorkingDirectory -ne $dir -or $link.Description -ne 'fixture') {{ throw 'Link metadata' }}
+$expectedArgs = $flag + ' "' + $app + '"';
+if ($link.TargetPath -ne $helper) {{ throw ("TargetPath mismatch: expected " + $helper + ", got " + $link.TargetPath) }}
+if ($link.Arguments -ne $expectedArgs) {{ throw ("Arguments mismatch: expected [" + $expectedArgs + "], got [" + $link.Arguments + "]") }}
+if ($link.WorkingDirectory -ne $dir) {{ throw ("WorkingDirectory mismatch: expected " + $dir + ", got " + $link.WorkingDirectory) }}
+if ($link.Description -ne 'fixture') {{ throw ("Description mismatch: expected fixture, got " + $link.Description) }}
 [IO.File]::WriteAllText($source, 'second');
 & {{ {SHORTCUT_SCRIPT} }}
 if ([IO.File]::ReadAllText($helper) -ne 'second') {{ throw 'Helper was not replaced' }}
@@ -577,7 +581,7 @@ if ($link.TargetPath -ne $app -or $link.Arguments -or $link.WorkingDirectory -ne
 
     #[test]
     fn preserves_the_original_command_line() {
-        let tail = r#""C:\App\Antigravity.exe" --file "D:\тест\a b" --value="a\\\"b""#;
+        let tail = r#""C:\App\Antigravity.exe" --file "D:\test\a b" --value="a\\\"b""#;
         let raw: Vec<_> = format!(r#""C:\Program Data\guard.exe" {FLAG} {tail}"#)
             .encode_utf16()
             .collect();

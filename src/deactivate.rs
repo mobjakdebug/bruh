@@ -37,7 +37,7 @@ pub fn run(manual: &[PathBuf]) -> Vec<String> {
         for job in jobs {
             match job.join() {
                 Ok(found) => errors.extend(found),
-                Err(_) => errors.push("Поток деактивации завершился аварийно".into()),
+                Err(_) => errors.push("Deactivation worker panicked".into()),
             }
         }
     });
@@ -57,7 +57,7 @@ pub fn run(manual: &[PathBuf]) -> Vec<String> {
 #[cfg(windows)]
 fn ps(script: &str) -> Result<(), String> {
     let out = crate::utils::powershell(&format!("$ErrorActionPreference='Stop'; {script}"))
-        .ok_or("PowerShell: время ожидания истекло")?;
+        .ok_or("PowerShell timed out")?;
     if out.status.success() {
         Ok(())
     } else {
@@ -78,10 +78,10 @@ foreach ($root in @('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Image Fi
     foreach ($key in @(Get-ChildItem -LiteralPath $root)) {
       $p=Get-ItemProperty -LiteralPath $key.PSPath
       if ($p.AGUnlockerOwner -eq 'AGUnlocker' -or $key.PSChildName -like 'AGUnlocker_*') {
-        throw 'Фильтр запуска анлокера не удалён'
+        throw 'Unlocker launch filter was not removed'
       }
     }
-    if ((Get-ItemProperty -LiteralPath $root).Debugger -like '*ag_dns*') { throw 'Перенаправление запуска анлокера не удалено' }
+    if ((Get-ItemProperty -LiteralPath $root).Debugger -like '*ag_dns*') { throw 'Unlocker launch redirection was not removed' }
   }
 }
 "#)?;
@@ -106,7 +106,7 @@ do {{
   if (!$alive.Count) {{ break }}
   Start-Sleep -Milliseconds 100
 }} while ((Get-Date) -lt $deadline)
-if ($alive.Count) {{ throw 'Фоновый анлокер не остановлен' }}
+if ($alive.Count) {{ throw 'Background unlocker did not stop' }}
 "#
     ))
 }
@@ -125,7 +125,7 @@ foreach ($p in @(Get-Process -Name $names -ErrorAction SilentlyContinue)) {
   try { Stop-Process -InputObject $p -Force; $p.WaitForExit(5000) | Out-Null }
   catch { if (Get-Process -Id $p.Id -ErrorAction SilentlyContinue) { throw } }
 }
-if (Get-Process -Name $names -ErrorAction SilentlyContinue) { throw 'Antigravity не закрыт' }
+if (Get-Process -Name $names -ErrorAction SilentlyContinue) { throw 'Antigravity did not close' }
 "#).err().into_iter().collect()
 }
 
@@ -181,7 +181,7 @@ fn revert_install(inst: &Path) -> Vec<String> {
                     .any(|w| w == crate::endpoint::PROXY_ENV_VAR.as_bytes()) =>
             {
                 errors.push(format!(
-                    "{}: переименование прокси осталось в бинарном файле",
+                    "{}: proxy rename is still present in the binary",
                     target.display()
                 ));
             }
@@ -223,7 +223,7 @@ fn remove_owned_dir(path: &Path) -> Result<(), String> {
             .is_some_and(|n| n.to_string_lossy().eq_ignore_ascii_case("AGUnlocker"));
     if !owned {
         return Err(format!(
-            "Отказ от удаления неожиданного пути: {}",
+            "Refusing to remove unexpected path: {}",
             path.display()
         ));
     }
@@ -231,7 +231,7 @@ fn remove_owned_dir(path: &Path) -> Result<(), String> {
         Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
         Err(e) => Err(format!("{}: {e}", path.display())),
         Ok(meta) if meta.file_type().is_symlink() => {
-            Err(format!("Отказ от удаления ссылки: {}", path.display()))
+            Err(format!("Refusing to remove symlink: {}", path.display()))
         }
         Ok(_) => std::fs::remove_dir_all(path).map_err(|e| format!("{}: {e}", path.display())),
     }

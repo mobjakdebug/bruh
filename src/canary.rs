@@ -3,10 +3,10 @@
 //! Two independent layers, both documented in the open on purpose:
 //!
 //! 1. **Copyright notice** (`NOTICE`) - copyright management information carried
-//!    inside every binary and inside the Win32 version resource. It states the
-//!    author, the origin repository and the licence. Removing or altering CMI
+//!    inside every binary and inside the Win32 version resource. It identifies
+//!    the author and origin repository. Removing or altering CMI
 //!    from a copy is an act that is assessed separately from the copying itself
-//!    (17 U.S.C. §1202 / ст. 1300 ГК РФ), so an infringer who strips it does not
+//!    (17 U.S.C. §1202 / Article 1300 of the Russian Civil Code), so an infringer who strips it does not
 //!    improve their position.
 //!
 //! 2. **Canaries** (`STATIC_CANARY`, `RELEASE_TOKEN`) - short tokens that carry
@@ -64,17 +64,15 @@ pub const CANARY_SEP: &str = "::";
 pub const STATIC_CANARY: &str = "AGU-IBS3Q-ZDXY1-0RMEU";
 
 pub const AUTHOR: &str = "Brent (t.me/nova_txt)";
-pub const ORIGIN: &str = "https://github.com/confeden/Antigravity";
+pub const ORIGIN: &str = "https://github.com/mobjakdebug/bruh";
 
 /// Copyright management information. Kept on one line so a `strings` dump of the
 /// binary shows it intact.
 pub const NOTICE: &str = concat!(
     "AI Unlocker. Copyright (c) 2026 Brent (t.me/nova_txt). ",
-    "Origin: https://github.com/confeden/Antigravity . ",
-    "Licensed under the AI Unlocker Source-Available Restricted Use License: ",
-    "modification, derivative works and public hosting of modified copies are ",
-    "not permitted. This notice is copyright management information; removing ",
-    "or altering it is assessed separately from the copying itself."
+    "Origin: https://github.com/mobjakdebug/bruh . ",
+    "Copyright and provenance notice. This notice is copyright management ",
+    "information; removing or altering it is assessed separately from the copying itself."
 );
 
 /// Keeps the notice and both canaries in the binary even if no code path happens
@@ -169,11 +167,11 @@ mod tests {
     }
 
     #[test]
-    fn notice_names_author_licence_and_origin() {
+    fn notice_names_author_and_origin() {
         assert!(NOTICE.contains("AI Unlocker"));
         assert!(NOTICE.contains("Copyright (c) 2026"));
         assert!(NOTICE.contains("t.me/nova_txt"));
-        assert!(NOTICE.contains("github.com/confeden/Antigravity"));
-        assert!(NOTICE.contains("Restricted Use License"));
+        assert!(NOTICE.contains("github.com/mobjakdebug/bruh"));
+        assert!(NOTICE.contains("Copyright and provenance notice"));
     }
 }

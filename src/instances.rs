@@ -27,7 +27,11 @@ fn is_service_args(args: &[String]) -> bool {
     args.iter().any(|a| {
         matches!(
             a.as_str(),
-            "--dns-forwarder" | "--watchdog" | "--proxy" | "--patch-root" | "--unpatch-root"
+            "--dns-forwarder"
+                | "--watchdog"
+                | "--proxy"
+                | "--patch-root"
+                | "--unpatch-root"
                 | crate::update::HANDOFF_FLAG
         )
     })

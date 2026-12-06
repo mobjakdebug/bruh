@@ -3,7 +3,7 @@
 //! The patch itself is the same string rename as everywhere else; four things
 //! around it are not:
 //! - **Signatures.** An edited Mach-O carries page hashes that no longer match,
-//!   and Apple Silicon kills it at exec («Code Signature Invalid»). Every binary
+//!   and Apple Silicon kills it at exec (“Code Signature Invalid”). Every binary
 //!   the patcher writes is re-signed ad hoc *before* it is renamed into place, so
 //!   the name never points at a file the kernel would refuse.
 //! - **Bundles.** Installs are `.app` bundles in `/Applications` or
@@ -112,7 +112,7 @@ pub fn resign(path: &Path) -> Result<(), String> {
             "codesign: {}",
             String::from_utf8_lossy(&o.stderr).trim()
         )),
-        Err(e) => Err(format!("codesign не запустился: {e}")),
+        Err(e) => Err(format!("Could not start codesign: {e}")),
     }
 }
 
@@ -128,18 +128,18 @@ pub fn strip_quarantine(path: &Path) {
 }
 
 /// The hint for a write into a bundle that macOS refused. Since Ventura a
-/// signed app's bundle is protected: only a process with «Управление
-/// приложениями» (App Management) may change it, even when the files are the
+/// signed app's bundle is protected: only a process with App Management
+/// permission may change it, even when the files are the
 /// user's own - and the error is a plain EPERM.
 pub fn app_management_hint(path: &Path, err: &str) -> String {
     if bundle_of(path).is_some()
         && (err.contains("Operation not permitted") || err.contains("os error 1)"))
     {
         format!(
-            "{err}. macOS не дал изменить приложение: Системные настройки → \
-             Конфиденциальность и безопасность → Управление приложениями → \
-             включите Терминал (или программу, из которой запущен разблокировщик), \
-             затем повторите"
+            "{err}. macOS could not modify the app: System Settings → \
+             Privacy & Security → App Management → \
+             enable Terminal (or the app you used to launch AI Unlocker), \
+             then try again"
         )
     } else {
         err.to_string()
@@ -242,11 +242,11 @@ pub fn agent_is_running(label: &str) -> bool {
 pub fn agent_install(label: &str, plist: &str) -> Result<bool, String> {
     let path = agent_plist_path(label);
     if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir).map_err(|e| format!("не создать {}: {e}", dir.display()))?;
+        fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {e}", dir.display()))?;
     }
     let changed = fs::read_to_string(&path).map_or(true, |old| old != plist);
     if changed {
-        fs::write(&path, plist).map_err(|e| format!("не записать {}: {e}", path.display()))?;
+        fs::write(&path, plist).map_err(|e| format!("Could not write {}: {e}", path.display()))?;
     }
     let loaded = agent_is_loaded(label);
     if changed && loaded {
@@ -258,7 +258,7 @@ pub fn agent_install(label: &str, plist: &str) -> Result<bool, String> {
             // Older launchctl, or a session where bootstrap is refused.
             || launchctl(&["load", "-w", &p]).is_some_and(|o| o.status.success());
         if !ok && !agent_is_loaded(label) {
-            return Err(format!("launchd не загрузил {label}"));
+            return Err(format!("launchd did not load {label}"));
         }
     }
     Ok(changed)
@@ -330,7 +330,7 @@ pub fn persist_env(name: &str, value: &str) -> Result<bool, String> {
     let changed = agent_install(ENV_LABEL, &plist)?;
     let live = getenv(name).as_deref() == Some(value);
     if !live && !setenv(name, value) {
-        return Err(format!("launchctl setenv {name} не удался"));
+        return Err(format!("launchctl setenv {name} failed"));
     }
     Ok(changed || !live)
 }

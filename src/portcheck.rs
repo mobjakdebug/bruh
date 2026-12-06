@@ -330,7 +330,7 @@ fn process_name(pid: u32) -> Option<String> {
     // PID 4 is the kernel: a listener it owns is HTTP.sys, i.e. IIS or a
     // service that registered a URL with it. Its name would say nothing.
     if pid == 4 {
-        return Some("служба Windows HTTP (IIS или похожая)".to_string());
+        return Some("Windows HTTP service (IIS or similar)".to_string());
     }
     if let Some(path) = process_image(pid) {
         return path

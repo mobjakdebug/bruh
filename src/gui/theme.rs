@@ -128,9 +128,10 @@ pub fn set_preference(ctx: &egui::Context, mode: crate::settings::ThemeMode) {
 
 /// Applies the theme to a context. Called once at startup.
 ///
-/// egui ships Ubuntu-Light and Hack as its default fonts and both carry the
-/// Cyrillic block, so a Russian UI renders even when `install_font` finds
-/// nothing — verified by running the licence screen, not assumed.
+/// egui ships Ubuntu-Light and Hack as its default fonts, and both carry the
+/// Cyrillic block. Localized diagnostics and legacy log entries therefore still
+/// render when `install_font` finds nothing — verified by running the licence
+/// screen, not assumed.
 pub fn apply(ctx: &egui::Context) {
     install_font(ctx);
 

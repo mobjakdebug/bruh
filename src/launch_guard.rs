@@ -577,7 +577,7 @@ if ($link.TargetPath -ne $app -or $link.Arguments -or $link.WorkingDirectory -ne
 
     #[test]
     fn preserves_the_original_command_line() {
-        let tail = r#""C:\App\Antigravity.exe" --file "D:\тест\a b" --value="a\\\"b""#;
+        let tail = r#""C:\App\Antigravity.exe" --file "D:\test\a b" --value="a\\\"b""#;
         let raw: Vec<_> = format!(r#""C:\Program Data\guard.exe" {FLAG} {tail}"#)
             .encode_utf16()
             .collect();

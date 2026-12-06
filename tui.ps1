@@ -1,15 +1,15 @@
-# AI Unlocker - terminal mode in one command (Windows 10/11):
+# AI Unlocker terminal interface in one command (Windows 10/11):
 #
-#   PowerShell:  irm https://raw.githubusercontent.com/confeden/Antigravity/main/tui.ps1 | iex
-#   cmd:         powershell -NoProfile -c "irm https://raw.githubusercontent.com/confeden/Antigravity/main/tui.ps1 | iex"
+#   PowerShell:  irm https://raw.githubusercontent.com/mobjakdebug/bruh/main/tui.ps1 | iex
+#   cmd:         powershell -NoProfile -c "irm https://raw.githubusercontent.com/mobjakdebug/bruh/main/tui.ps1 | iex"
 #
 # Installs the latest Windows release for the current user and opens its TUI.
-# An elevated console is only needed for the privileged DNS features.
+# An elevated console is only needed for privileged DNS features.
 #
-# ASCII only, and no BOM (G60): `irm | iex` keeps a BOM as U+FEFF, which the
-# PowerShell 5.1 parser rejects, while without a BOM a *file* is read as ANSI by
-# 5.1 and any non-ASCII byte can turn into a quote character. ASCII is the one
-# encoding both ways read the same.
+# ASCII only, with no BOM (G60): `irm | iex` keeps a BOM as U+FEFF, which the
+# PowerShell 5.1 parser rejects. Without a BOM, a *file* is read as ANSI by
+# 5.1 and non-ASCII bytes can turn into quote characters. ASCII is the one
+# encoding both paths read the same way.
 
 # In a script block, so `iex` leaves nothing behind in the caller's session.
 & {
@@ -17,11 +17,11 @@
     # Invoke-WebRequest's progress bar makes a 15 MB download take minutes on
     # Windows PowerShell 5.1.
     $ProgressPreference = 'SilentlyContinue'
-    # An older Windows 10 can still default to TLS 1.0, which GitHub refuses.
+    # Older Windows 10 installations can still default to TLS 1.0, which GitHub refuses.
     [Net.ServicePointManager]::SecurityProtocol =
         [Net.ServicePointManager]::SecurityProtocol -bor [Net.SecurityProtocolType]::Tls12
 
-    $repo = 'confeden/Antigravity'
+    $repo = 'mobjakdebug/bruh'
     $exe = Join-Path $env:LOCALAPPDATA 'Programs\AI Unlocker\ag_unlocker.exe'
     $installed = $null
     $updated = $false
@@ -39,7 +39,7 @@
         $release = Invoke-RestMethod -Uri "https://api.github.com/repos/$repo/releases/latest" -TimeoutSec 15
     } catch {
         if (!$installed) { throw }
-        Write-Host "GitHub did not answer - starting the installed copy. $($_.Exception.Message)"
+        Write-Host "GitHub did not respond - starting the installed copy. $($_.Exception.Message)"
         $release = $null
     }
 
@@ -84,8 +84,8 @@
         }
     }
 
-    # -Wait: the exe is a window program, which a console does not wait for by
-    # itself. Waiting is what lets it draw here (--inline) without the prompt
+    # -Wait: this is a window program, which a console does not wait for by
+    # itself. Waiting lets it draw in this console (--inline) without the prompt
     # taking every other keystroke.
     $flags = @('--tui', '--inline')
     if ($updated) { $flags += '--updated' }

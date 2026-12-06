@@ -16,12 +16,12 @@ use rustls::{ClientConfig, ClientConnection};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-pub const RELEASES_LATEST_URL: &str = "https://github.com/confeden/Antigravity/releases/latest";
+pub const RELEASES_LATEST_URL: &str = "https://github.com/mobjakdebug/bruh/releases/latest";
 pub const UPDATED_FLAG: &str = "--updated";
 #[cfg(any(unix, test))]
 pub const HANDOFF_FLAG: &str = "--finish-app-update";
 const API_HOST: &str = "api.github.com";
-const API_PATH: &str = "/repos/confeden/Antigravity/releases/latest";
+const API_PATH: &str = "/repos/mobjakdebug/bruh/releases/latest";
 const CHECK_INTERVAL: Duration = Duration::from_secs(8 * 60 * 60);
 
 const CONNECT_TIMEOUT: Duration = Duration::from_secs(10);
@@ -164,7 +164,7 @@ pub fn staging_path_in(directory: &Path) -> Result<PathBuf, String> {
     rustls::crypto::ring::default_provider()
         .secure_random
         .fill(&mut nonce)
-        .map_err(|_| "Не удалось создать временный каталог обновления")?;
+        .map_err(|_| "Could not create a temporary update directory")?;
     Ok(directory.join(format!("ai-unlocker-update-{}", hex::encode(nonce))))
 }
 
@@ -384,8 +384,8 @@ mod tests {
     fn test_release_json_deserialization() {
         let sample = r#"{
             "tag_name": "v2.11.0_4",
-            "html_url": "https://github.com/confeden/Antigravity/releases/tag/v2.11.0_4",
-            "name": "Релиз v2.11.0_4",
+            "html_url": "https://github.com/mobjakdebug/bruh/releases/tag/v2.11.0_4",
+            "name": "Release v2.11.0_4",
             "draft": false,
             "prerelease": false,
             "published_at": "2026-09-02T19:02:18Z",

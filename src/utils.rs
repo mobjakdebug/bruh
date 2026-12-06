@@ -31,8 +31,8 @@ pub fn no_window(cmd: &mut Command) -> &mut Command {
 /// through `Add-DnsClientNrptRule` and friends, which are CIM cmdlets and
 /// therefore go through WMI - a service that on some machines simply stops
 /// answering. One of those and the whole program stops on a printed line with no
-/// way out, which is what users reported as an eternal hang at "Патч для Google
-/// серверов..." while the same build was fine on other machines. Generous, since
+    /// way out, which is what users reported as an eternal hang at "Patch for Google
+    /// servers..." while the same build was fine on other machines. Generous, since
 /// these cmdlets take a second or two normally, and a slow machine must not lose
 /// its rules to an impatient limit.
 const PS_LIMIT: Duration = Duration::from_secs(60);
@@ -360,9 +360,9 @@ pub fn set_clipboard_text(text: &str) -> bool {
 
 /// What the saved report is called. One fixed name, not a stamped one: the
 /// point is a file the user can find and attach without being told a path, and
-/// a Desktop collecting `отчёт (7).txt` is its own kind of mess. Pressing the
+/// a Desktop collecting `Report (7).txt` is its own kind of mess. Pressing the
 /// button again replaces it.
-pub const REPORT_FILE: &str = "AI Unlocker - отчёт.txt";
+pub const REPORT_FILE: &str = "AI Unlocker - Report.txt";
 
 /// The user's Desktop.
 ///
@@ -456,10 +456,10 @@ pub fn desktop_dir() -> Option<PathBuf> {
 
 /// Writes `text` where the user will find it, and hands back the path.
 ///
-/// UTF-8 with a BOM and CRLF line endings on Windows, because the program that
-/// opens a `.txt` there is Notepad and the report is Russian: without the BOM an
-/// older build of it guesses the ANSI code page and shows mojibake, and without
-/// the CRLFs it runs the whole report into one line. None when the directory
+/// UTF-8 with a BOM and CRLF line endings on Windows, because the report can
+/// contain Cyrillic text from localized diagnostics and legacy logs. Without the
+/// BOM, an older build of Notepad guesses the ANSI code page and shows mojibake;
+/// without CRLFs, it runs the whole report into one line. None when the directory
 /// cannot be written to at all.
 pub fn save_text_file(dir: &Path, name: &str, text: &str) -> Option<PathBuf> {
     let path = dir.join(name);
@@ -491,7 +491,7 @@ pub fn reveal_in_explorer(path: &Path) {
     #[cfg(target_os = "windows")]
     {
         // `/select,"<path>"` verbatim. `arg()` quotes the whole thing once the
-        // path has a space - `"/select,D:\Desktop\... отчёт.txt"` - which
+        // path has a space - `"/select,D:\Desktop\... Report.txt"` - which
         // Explorer does not parse and answers by opening Documents. Explorer
         // exits non-zero even when it worked, so the status is not asked for.
         use std::os::windows::process::CommandExt;
@@ -731,23 +731,23 @@ mod tests {
         assert!(dir.is_dir(), "{} is not a directory", dir.display());
     }
 
-    /// Russian text that Notepad opens right: a BOM so it does not guess the
-    /// ANSI code page, and CRLFs so the whole report is not one line.
+    /// Text that Notepad opens correctly: a BOM so it does not guess the ANSI
+    /// code page, and CRLFs so the whole report is not one line.
     #[test]
     fn a_saved_report_is_what_notepad_expects() {
         let dir = std::env::temp_dir().join("ag_unlocker_report_test");
         std::fs::create_dir_all(&dir).expect("temp dir");
-        let path = save_text_file(&dir, REPORT_FILE, "Отчёт\nвторая строка\n").expect("written");
+        let path = save_text_file(&dir, REPORT_FILE, "Report\nsecond line\n").expect("written");
         assert_eq!(path.file_name().and_then(|f| f.to_str()), Some(REPORT_FILE));
         let raw = std::fs::read(&path).expect("read back");
         let text = String::from_utf8(raw).expect("utf-8");
         #[cfg(target_os = "windows")]
         {
             assert!(text.starts_with('\u{feff}'), "no BOM");
-            assert!(text.contains("Отчёт\r\nвторая"), "no CRLF: {text:?}");
+            assert!(text.contains("Report\r\nsecond"), "no CRLF: {text:?}");
         }
         #[cfg(not(target_os = "windows"))]
-        assert_eq!(text, "Отчёт\nвторая строка\n");
+        assert_eq!(text, "Report\nsecond line\n");
         std::fs::remove_dir_all(&dir).ok();
     }
 

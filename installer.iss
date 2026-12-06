@@ -1,4 +1,4 @@
-﻿[Setup]
+[Setup]
 AppId=AI.Unlocker
 AppName=AI Unlocker
 AppVersion={#AppVersion}
@@ -8,7 +8,6 @@ DisableDirPage=yes
 UsePreviousAppDir=no
 DisableProgramGroupPage=yes
 UsePreviousTasks=yes
-LicenseFile=LICENSE
 PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 MinVersion=10.0
@@ -25,15 +24,10 @@ SetupMutex=AI.Unlocker.Setup
 WizardStyle=modern
 
 [Languages]
-Name: "russian"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "english"; MessagesFile: "compiler:Default.isl"
 
 [CustomMessages]
-russian.LaunchAfterSetup=Запустить AI Unlocker после установки
 english.LaunchAfterSetup=Launch AI Unlocker after installation
-russian.ViewLicense=Открыть текст лицензии на GitHub
-english.ViewLicense=View license on GitHub
-russian.CreateDesktopShortcut=Создать ярлык на рабочем столе
 english.CreateDesktopShortcut=Create a desktop shortcut
 
 [Tasks]
@@ -51,30 +45,6 @@ Name: "{userdesktop}\AI Unlocker"; Filename: "{app}\ag_unlocker.exe"; WorkingDir
 Filename: "{app}\ag_unlocker.exe"; Parameters: "--updated"; Description: "{cm:LaunchAfterSetup}"; Flags: postinstall nowait skipifsilent runasoriginaluser
 
 [Code]
-procedure OpenLicense(Sender: TObject; const Link: string; LinkType: TSysLinkType);
-var
-  ResultCode: Integer;
-begin
-  ShellExecAsOriginalUser('open', 'https://github.com/confeden/Antigravity/blob/main/LICENSE',
-                          '', '', SW_SHOWNORMAL, ewNoWait, ResultCode);
-end;
-
-procedure InitializeWizard();
-var
-  LicenseLink: TNewLinkLabel;
-  LinkSpace: Integer;
-begin
-  LicenseLink := TNewLinkLabel.Create(WizardForm);
-  LicenseLink.Parent := WizardForm.LicenseMemo.Parent;
-  LinkSpace := ScaleY(22);
-  LicenseLink.SetBounds(WizardForm.LicenseMemo.Left, WizardForm.LicenseMemo.Top,
-                        WizardForm.LicenseMemo.Width, LinkSpace);
-  LicenseLink.Caption := '<a id="license">' + ExpandConstant('{cm:ViewLicense}') + '</a>';
-  LicenseLink.OnLinkClick := @OpenLicense;
-  WizardForm.LicenseMemo.Top := WizardForm.LicenseMemo.Top + LinkSpace;
-  WizardForm.LicenseMemo.Height := WizardForm.LicenseMemo.Height - LinkSpace;
-end;
-
 function ManagedStartupShortcut(): Boolean;
 var
   Name: String;

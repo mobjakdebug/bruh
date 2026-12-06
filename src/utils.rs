@@ -31,8 +31,8 @@ pub fn no_window(cmd: &mut Command) -> &mut Command {
 /// through `Add-DnsClientNrptRule` and friends, which are CIM cmdlets and
 /// therefore go through WMI - a service that on some machines simply stops
 /// answering. One of those and the whole program stops on a printed line with no
-    /// way out, which is what users reported as an eternal hang at "Patch for Google
-    /// servers..." while the same build was fine on other machines. Generous, since
+/// way out, which is what users reported as an eternal hang at "Patch for Google
+/// servers..." while the same build was fine on other machines. Generous, since
 /// these cmdlets take a second or two normally, and a slow machine must not lose
 /// its rules to an impatient limit.
 const PS_LIMIT: Duration = Duration::from_secs(60);

@@ -13,10 +13,10 @@ pub(crate) mod status;
 #[cfg(debug_assertions)]
 mod store_test;
 mod theme;
+mod update_controls;
 mod widgets;
 #[cfg(windows)]
 mod windows_controls;
-mod update_controls;
 
 use eframe::egui;
 use std::sync::mpsc::{channel, Receiver};
@@ -294,9 +294,8 @@ impl eframe::App for App {
         if self.last_icon_dark != Some(dark) {
             self.last_icon_dark = Some(dark);
             if let Some(ico) = icon::window_icon_for_theme(dark) {
-                ui.ctx().send_viewport_cmd(egui::ViewportCommand::Icon(Some(
-                    std::sync::Arc::new(ico),
-                )));
+                ui.ctx()
+                    .send_viewport_cmd(egui::ViewportCommand::Icon(Some(std::sync::Arc::new(ico))));
             }
         }
 
@@ -322,9 +321,9 @@ impl eframe::App for App {
                             .as_ref()
                             .is_some_and(|s| !s.paid_restart_needed.is_empty());
                     if should_poll_restart {
-                        let due = self.last_paid_restart_check.is_none_or(|at| {
-                            at.elapsed() >= std::time::Duration::from_secs(2)
-                        });
+                        let due = self
+                            .last_paid_restart_check
+                            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
                         if due {
                             self.last_paid_restart_check = Some(std::time::Instant::now());
                             self.worker.send(Cmd::RefreshPaidRestart);
@@ -348,7 +347,9 @@ impl eframe::App for App {
             Screen::Deactivated => {
                 egui::CentralPanel::default().show(ui, |ui| {
                     ui.heading("AI Unlocker is fully deactivated");
-                    ui.label("Patches, error 400 bypass, and background services have been removed.");
+                    ui.label(
+                        "Patches, error 400 bypass, and background services have been removed.",
+                    );
                     if ui.button("Close").clicked() {
                         ui.ctx().send_viewport_cmd(egui::ViewportCommand::Close);
                     }

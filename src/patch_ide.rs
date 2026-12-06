@@ -31,7 +31,11 @@ fn backup_once(target: &Path) {
         return;
     }
     if let Err(e) = fs::copy(target, &bak) {
-        eprintln!("  [WARN] backup {} was not created: {}", target.display(), e);
+        eprintln!(
+            "  [WARN] backup {} was not created: {}",
+            target.display(),
+            e
+        );
     }
 }
 
@@ -265,7 +269,9 @@ pub fn patch_desktop(_inst: &Path, main_js: &Path) -> Result<bool, String> {
             fs::write(main_js, &cleaned).map_err(|e| e.to_string())?;
             println!("  [INFO] Removed the obsolete JS patch");
         }
-        println!("  [INFO] v2.4+ architecture — no JS patch required (auth is in the Language Server)");
+        println!(
+            "  [INFO] v2.4+ architecture — no JS patch required (auth is in the Language Server)"
+        );
         return Ok(false);
     }
 
@@ -669,7 +675,10 @@ pub fn patch_extension_js(inst: &Path) -> Result<bool, String> {
     });
 
     if new_content == content {
-        return Err("Signature not found in extension.js (a different version may be installed)".to_string());
+        return Err(
+            "Signature not found in extension.js (a different version may be installed)"
+                .to_string(),
+        );
     }
 
     // Leading fence stays the idempotence check; the trailing marker is the

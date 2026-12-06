@@ -95,7 +95,8 @@ const REJECT_AFTER: u32 = 2;
 
 /// What the switch says once the pool refuses this PC's key: the key was
 /// replaced by a newer one (one PC per user), or this PC's code changed.
-pub const KEY_DEAD_NOTE: &str = "This code no longer works — get a new one in the group and enter it";
+pub const KEY_DEAD_NOTE: &str =
+    "This code no longer works — get a new one in the group and enter it";
 
 /// A server answered this key with a refusal.
 fn note_refused(key: &GroupKey) {
@@ -437,12 +438,7 @@ pub fn get_active_key() -> Option<GroupKey> {
 
 fn group_route() -> &'static Route {
     static ROUTE: OnceLock<Route> = OnceLock::new();
-    ROUTE.get_or_init(|| {
-        Route::new(
-            Box::leak("Group proxy".into()),
-            crate::routes::Kind::Group,
-        )
-    })
+    ROUTE.get_or_init(|| Route::new(Box::leak("Group proxy".into()), crate::routes::Kind::Group))
 }
 
 pub fn available() -> bool {
@@ -628,7 +624,9 @@ fn open_agu2(
                     break pos + 4;
                 }
                 if acc.len() > 4096 {
-                    return Err("Group server rejected the request: response is too large".to_string());
+                    return Err(
+                        "Group server rejected the request: response is too large".to_string()
+                    );
                 }
             }
             Err(e) if e.kind() == ErrorKind::WouldBlock => {}
@@ -752,7 +750,12 @@ pub(crate) fn tls_pump_report(
     let mut io_err: Option<String> = None;
 
     loop {
-        if client_eof && pending_up.is_empty() && !client_fin_pending && upstream_eof && pending.is_empty() {
+        if client_eof
+            && pending_up.is_empty()
+            && !client_fin_pending
+            && upstream_eof
+            && pending.is_empty()
+        {
             break;
         }
         if !keep_open() {
@@ -893,35 +896,33 @@ pub(crate) fn tls_pump_report(
                         client_fin_pending = true;
                     }
                 }
-                Ok(n) => {
-                    match conn.writer().write(&buf[..n]) {
-                        Ok(k) => {
-                            if k > 0 {
-                                sent += k as u64;
-                                if let Some(a) = &activity {
-                                    a.to_upstream(k as u64);
-                                }
-                                moved = true;
-                                payload = true;
-                                awaiting = true;
+                Ok(n) => match conn.writer().write(&buf[..n]) {
+                    Ok(k) => {
+                        if k > 0 {
+                            sent += k as u64;
+                            if let Some(a) = &activity {
+                                a.to_upstream(k as u64);
                             }
-                            if k < n {
-                                pending_up.extend_from_slice(&buf[k..n]);
-                            }
+                            moved = true;
+                            payload = true;
+                            awaiting = true;
                         }
-                        Err(e) if crate::proxy::would_block(&e) => {
-                            pending_up.extend_from_slice(&buf[..n]);
-                        }
-                        Err(_) => {
-                            pending_up.clear();
-                            client_fin_pending = false;
-                            client_eof = true;
-                            upstream_eof = true;
-                            why = PumpEnd::Upstream;
-                            io_err.get_or_insert_with(|| "upstream_write".to_string());
+                        if k < n {
+                            pending_up.extend_from_slice(&buf[k..n]);
                         }
                     }
-                }
+                    Err(e) if crate::proxy::would_block(&e) => {
+                        pending_up.extend_from_slice(&buf[..n]);
+                    }
+                    Err(_) => {
+                        pending_up.clear();
+                        client_fin_pending = false;
+                        client_eof = true;
+                        upstream_eof = true;
+                        why = PumpEnd::Upstream;
+                        io_err.get_or_insert_with(|| "upstream_write".to_string());
+                    }
+                },
                 Err(e) if crate::proxy::would_block(&e) => {}
                 Err(e) => {
                     client_eof = true;
@@ -1301,11 +1302,7 @@ fn poll_pool(key: &GroupKey) {
     drop(state);
 
     for (n, why) in failed {
-        crate::dns_forwarder::log_proxy(&format!(
-            "Group proxy #{}: status: {}",
-            n,
-            scrub(&why)
-        ));
+        crate::dns_forwarder::log_proxy(&format!("Group proxy #{}: status: {}", n, scrub(&why)));
     }
     if let Some(names) = saved {
         crate::dns_forwarder::log_proxy(&format!("Group proxy: {} servers in the pool", total));
@@ -1397,7 +1394,10 @@ mod tests {
             issued: 1,
             user_key: [0; 32],
         };
-        let other = GroupKey { issued: 2, ..key.clone() };
+        let other = GroupKey {
+            issued: 2,
+            ..key.clone()
+        };
         {
             let mut st = group_state().lock().unwrap();
             st.parsed = Some(key.clone());

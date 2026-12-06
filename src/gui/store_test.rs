@@ -120,9 +120,7 @@ impl Activation {
         if let Some((copied, rx)) = &self.pending {
             let result = match rx.try_recv() {
                 Ok(result) => result,
-                Err(TryRecvError::Disconnected) => {
-                    Err("Test license check was interrupted".into())
-                }
+                Err(TryRecvError::Disconnected) => Err("Test license check was interrupted".into()),
                 Err(TryRecvError::Empty) => return,
             };
             if self.copied_at == Some(*copied) && copied.elapsed() < COPY_WINDOW {
@@ -130,7 +128,8 @@ impl Activation {
                     Ok(active) => {
                         self.active = active;
                         self.registered_copy = Some(*copied);
-                        self.note = Some("Waiting for manual confirmation of the test order.".into());
+                        self.note =
+                            Some("Waiting for manual confirmation of the test order.".into());
                     }
                     Err(reason) => self.note = Some(reason),
                 }
@@ -166,9 +165,7 @@ impl Activation {
         match worker {
             Ok(_) => self.pending = Some((copied, rx)),
             Err(error) => {
-                self.note = Some(format!(
-                    "Could not start the test license check: {error}"
-                ))
+                self.note = Some(format!("Could not start the test license check: {error}"))
             }
         }
     }

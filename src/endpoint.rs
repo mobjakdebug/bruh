@@ -400,9 +400,11 @@ pub fn apply_proxy(url: &str, _ca_path: &str) -> Result<Outcome, String> {
     }
     if !already {
         if let Some(dir) = path.parent() {
-            fs::create_dir_all(dir).map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
+            fs::create_dir_all(dir)
+                .map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
         }
-        fs::write(&path, &body).map_err(|e| format!("Could not write {}: {}", path.display(), e))?;
+        fs::write(&path, &body)
+            .map_err(|e| format!("Could not write {}: {}", path.display(), e))?;
     }
     // Immediate effect for newly-launched apps in this session (best-effort).
     Command::new("systemctl")

@@ -103,8 +103,8 @@ fn query_one(
 
     let name = ServerName::try_from(host.to_string())
         .map_err(|_| "Invalid DoT server name".to_string())?;
-    let mut conn =
-        ClientConnection::new(tls_config(), name).map_err(|e| format!("Could not configure TLS: {}", e))?;
+    let mut conn = ClientConnection::new(tls_config(), name)
+        .map_err(|e| format!("Could not configure TLS: {}", e))?;
 
     // Driven by hand so the budget covers the whole exchange, not each syscall.
     while conn.is_handshaking() {
@@ -148,7 +148,8 @@ fn query_one(
         return Err(format!("{}: response has an invalid length", ip));
     }
     let mut reply = vec![0u8; n];
-    read_exact_by(&mut tls, &mut reply, deadline).map_err(|_| format!("{}: response was interrupted", ip))?;
+    read_exact_by(&mut tls, &mut reply, deadline)
+        .map_err(|_| format!("{}: response was interrupted", ip))?;
     // Politely, and best-effort: the answer is already in hand.
     conn.send_close_notify();
     conn.write_tls(&mut sock).ok();

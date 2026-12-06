@@ -78,10 +78,7 @@ pub fn run(note: Option<String>) -> Result<(), String> {
         // own hook (below) puts the terminal back before this runs.
         let _ = std::panic::take_hook();
         std::panic::set_hook(Box::new(|info| {
-            crate::utils::message_box(
-                crate::APP_NAME,
-                &format!("The program crashed.\n\n{info}"),
-            );
+            crate::utils::message_box(crate::APP_NAME, &format!("The program crashed.\n\n{info}"));
         }));
     }
 
@@ -230,8 +227,7 @@ impl App {
                 drawn_at = Some(Instant::now());
                 dirty = false;
             }
-            if event::poll(Duration::from_millis(200)).map_err(|e| format!("terminal: {e}"))?
-            {
+            if event::poll(Duration::from_millis(200)).map_err(|e| format!("terminal: {e}"))? {
                 match event::read().map_err(|e| format!("terminal: {e}"))? {
                     // Windows reports releases too; only a press is a keystroke.
                     TermEvent::Key(k) if k.kind != KeyEventKind::Release => self.on_key(k),
@@ -359,24 +355,27 @@ impl App {
                     None => {
                         self.input = Some(Input::Path {
                             text,
-                            error: Some("No Antigravity installation was found at this path.".into()),
+                            error: Some(
+                                "No Antigravity installation was found at this path.".into(),
+                            ),
                         })
                     }
                 }
             }
-            Some(Input::OwnProxy { text }) => {
-                self.worker.send(Cmd::SetOwnProxy {
-                    text: text.trim().to_string(),
-                    enable: true,
-                })
-            }
+            Some(Input::OwnProxy { text }) => self.worker.send(Cmd::SetOwnProxy {
+                text: text.trim().to_string(),
+                enable: true,
+            }),
             Some(Input::CustomDns { text }) => {
                 self.worker.send(Cmd::SetCustomDns(text.trim().to_string()))
             }
             Some(Input::GroupKey { text }) => {
                 let key = text.trim().to_string();
                 if !key.is_empty() {
-                    self.worker.send(Cmd::SetGroupKey { text: key, enable: true });
+                    self.worker.send(Cmd::SetGroupKey {
+                        text: key,
+                        enable: true,
+                    });
                 }
             }
             None => {}
@@ -495,9 +494,14 @@ impl App {
                 }
                 if cap == Cap::GroupProxy
                     && !state.is_on()
-                    && !self.status.as_ref().is_some_and(|s| s.group_proxy_configured)
+                    && !self
+                        .status
+                        .as_ref()
+                        .is_some_and(|s| s.group_proxy_configured)
                 {
-                    self.input = Some(Input::GroupKey { text: String::new() });
+                    self.input = Some(Input::GroupKey {
+                        text: String::new(),
+                    });
                     return;
                 }
                 self.worker.send(Cmd::Set(cap, !state.is_on()));
@@ -507,7 +511,10 @@ impl App {
                     return;
                 }
                 let on = !self.status.as_ref().is_some_and(|s| s.bypass_on());
-                let group_configured = self.status.as_ref().is_some_and(|s| s.group_proxy_configured);
+                let group_configured = self
+                    .status
+                    .as_ref()
+                    .is_some_and(|s| s.group_proxy_configured);
                 for cap in ops::bypass_order(on, group_configured) {
                     self.worker.send(Cmd::Set(cap, on));
                 }
@@ -577,7 +584,10 @@ impl App {
         let offered = self.facts().and_then(|f| status::headline(&f).action);
         match offered {
             Some(a) if a == action => self.act(action),
-            Some(a) => self.toast(format!("Another action is currently required: {}.", a.label())),
+            Some(a) => self.toast(format!(
+                "Another action is currently required: {}.",
+                a.label()
+            )),
             None => self.toast(format!("“{}” is not needed right now.", action.label())),
         }
     }
@@ -691,7 +701,8 @@ impl App {
                 "Could not save the file — the report was copied to the clipboard.".to_string()
             }
             (None, Copied::Terminal) => {
-                "Could not save the file — the report was sent to the terminal clipboard.".to_string()
+                "Could not save the file — the report was sent to the terminal clipboard."
+                    .to_string()
             }
         };
         self.toast(msg);

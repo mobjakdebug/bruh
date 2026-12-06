@@ -737,8 +737,7 @@ mod plugin_proxy_patch {
             return false;
         }
         for i in 0..=fn_bytes.len() - 7 {
-            if fn_bytes[i] == 0x48 && fn_bytes[i + 1] == 0x8d && (fn_bytes[i + 2] & 0xc7) == 0x05
-            {
+            if fn_bytes[i] == 0x48 && fn_bytes[i + 1] == 0x8d && (fn_bytes[i + 2] & 0xc7) == 0x05 {
                 let disp = i32::from_le_bytes([
                     fn_bytes[i + 3],
                     fn_bytes[i + 4],
@@ -1958,7 +1957,7 @@ mod plugin_proxy_tests {
         put_u16(&mut pe, 0x84, 0x8664); // AMD64
         put_u16(&mut pe, 0x86, 2); // NumberOfSections
         put_u16(&mut pe, 0x94, 0xf0); // SizeOfOptionalHeader
-        // Optional header at 0x98
+                                      // Optional header at 0x98
         put_u16(&mut pe, 0x98, 0x020b); // PE32+
         put_u64(&mut pe, 0x98 + 24, IMAGE_BASE);
         // Section headers at 0x188

@@ -1132,7 +1132,10 @@ mod tests {
 API Error: {Reason:UNSUPPORTED_LOCATION}
 ";
         assert_eq!(count_refusals(body), 1);
-        assert_eq!(count_refusals(b"PERMISSION_DENIED (code 403): You do not have a valid license"), 0);
+        assert_eq!(
+            count_refusals(b"PERMISSION_DENIED (code 403): You do not have a valid license"),
+            0
+        );
     }
 
     const REFUSAL: &str = "E0901 15:09:24.614939 1 stream_handler.go:101] FAILED_PRECONDITION (code 400): User location is not supported for the API use.\n";
@@ -1703,7 +1706,9 @@ API Error: {Reason:UNSUPPORTED_LOCATION}
             Some(OverloadKind::Capacity)
         );
         assert_eq!(
-            overload_kind(b"Run: attempt 1 failed (INTERNAL (code 500): Internal error encountered.)"),
+            overload_kind(
+                b"Run: attempt 1 failed (INTERNAL (code 500): Internal error encountered.)"
+            ),
             None
         );
         assert!(contains_ci(

@@ -502,7 +502,6 @@ pub fn debug_route() -> String {
     cached().debug_route.clone()
 }
 
-
 #[cfg(test)]
 mod tests {
     use super::*;

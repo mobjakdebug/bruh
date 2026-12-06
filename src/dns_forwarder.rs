@@ -373,7 +373,12 @@ const REPEAT_RUN: u32 = 50;
 /// happened, and a delayed first line is a log that lies about when.
 fn collapse_repeat(line: &str) -> (Option<String>, bool) {
     static RUN: Mutex<Option<(String, u32, Instant)>> = Mutex::new(None);
-    let tally = |n: u32| format!("↑ same message repeated {} more times", n);
+    let tally = |n: u32| {
+        format!(
+            "↑ same message repeated {n} more {}",
+            if n == 1 { "time" } else { "times" }
+        )
+    };
     let Ok(mut g) = RUN.lock() else {
         return (None, true);
     };
@@ -538,10 +543,7 @@ fn measure_vpn_exit() {
                     *c = country.clone();
                 }
                 log(&match permitted {
-                    Some(true) => format!(
-                        "VPN exits in {} — it can be used as a route",
-                        country
-                    ),
+                    Some(true) => format!("VPN exits in {} — it can be used as a route", country),
                     Some(false) => format!(
                         "VPN exits in {} — error 400 occurs there, so this route is not used",
                         country
@@ -586,8 +588,9 @@ fn free_checks_paused_for(
                 PaidApp::AntigravityDesktop | PaidApp::AntigravityCli | PaidApp::AntigravityVscode
             )
         });
-        let desktop_on_free =
-            ag_env_paid && !active_paid.contains(&PaidApp::AntigravityDesktop) && has_desktop_install;
+        let desktop_on_free = ag_env_paid
+            && !active_paid.contains(&PaidApp::AntigravityDesktop)
+            && has_desktop_install;
         return !desktop_on_free;
     }
     !free_bypass_wanted
@@ -605,7 +608,8 @@ pub(crate) fn free_checks_paused() -> bool {
             PaidApp::AntigravityDesktop | PaidApp::AntigravityCli | PaidApp::AntigravityVscode
         )
     });
-    let has_desktop_install = if ag_env_paid && !active_paid.contains(&PaidApp::AntigravityDesktop) {
+    let has_desktop_install = if ag_env_paid && !active_paid.contains(&PaidApp::AntigravityDesktop)
+    {
         crate::discover_installs_fast()
             .into_iter()
             .chain(crate::settings::manual_paths())
@@ -691,7 +695,9 @@ fn warm_forever() {
             let egress_state = (eg_idx, best, tunnel);
             if last_logged_egress != Some(egress_state) {
                 let best_text = best.map_or_else(|| "none".to_string(), |b| format!("if{b}"));
-                log(&format!("egress: if{eg_idx}, best: {best_text}, vpn: {tunnel}"));
+                log(&format!(
+                    "egress: if{eg_idx}, best: {best_text}, vpn: {tunnel}"
+                ));
                 last_logged_egress = Some(egress_state);
             }
             let was = net::tunnel_up();
@@ -977,7 +983,9 @@ fn on_drops(count: usize, at: Instant, host: Option<&str>, answered_after: bool)
         gate::record_paid_error(gate::PaidFailure {
             at: gate::now_unix(),
             conn_id: conn_id.clone(),
-            host: host.unwrap_or("daily-cloudcode-pa.googleapis.com").to_string(),
+            host: host
+                .unwrap_or("daily-cloudcode-pa.googleapis.com")
+                .to_string(),
             stage: "tunnel".into(),
             status: 200,
             reason: "stream_eof".into(),
@@ -1067,7 +1075,10 @@ fn on_refusals(count: usize, at: Instant, host: Option<&str>) {
             let shape = routes::tunnel_shape(tunnel);
             log_proxy(&connection_note(kind, tunnel, shape));
             let blamed = routes::blame(kind);
-            if matches!(blamed, routes::Blamed::Benched(_) | routes::Blamed::AlreadyBenched) {
+            if matches!(
+                blamed,
+                routes::Blamed::Benched(_) | routes::Blamed::AlreadyBenched
+            ) {
                 if let Some((host, ip)) = routes::dns_endpoint(tunnel) {
                     crate::dns_route::feedback(&host, ip, false);
                 }
@@ -1169,7 +1180,9 @@ fn on_refusals(count: usize, at: Instant, host: Option<&str>) {
         // alive where the loopback door is down).
         None if resolvers::vpn_is_active() => {
             resolvers::force_substitution(FORCE_SUBSTITUTE_FOR);
-            log("VPN exit does not bypass the gate — address substitution forced on for 30 minutes");
+            log(
+                "VPN exit does not bypass the gate — address substitution forced on for 30 minutes",
+            );
             acted.push(
                 "Your VPN does not bypass the block — address substitution enabled over the tunnel for 30 minutes"
                     .to_string(),
@@ -1259,10 +1272,7 @@ fn on_answers(count: usize, at: Instant, host: Option<&str>) {
         g.route = Some(label);
     }
     for (held, route) in lines {
-        log_proxy(&format!(
-            "Model responded (x{}) — route “{}”",
-            held, route
-        ));
+        log_proxy(&format!("Model responded (x{}) — route “{}”", held, route));
     }
     let route_proof = match carried {
         Some(routes::Attributed::Free(kind, _)) => Some(kind.label()),
@@ -1431,10 +1441,7 @@ fn spawn_proxy_env_maintainer() {
                 // variable follows the listener up - still only once it answers.
                 // Said once per outage, not once a minute: this log is 64 KB.
                 if !waiting_said {
-                    log_proxy(&format!(
-                        "{} was not set: local proxy did not start",
-                        var
-                    ));
+                    log_proxy(&format!("{} was not set: local proxy did not start", var));
                     waiting_said = true;
                 }
                 continue;
@@ -1731,7 +1738,10 @@ mod tests {
         // Something else ends the run and carries the tally.
         let (note, write) = collapse_repeat("something else");
         assert!(write);
-        assert_eq!(note.as_deref(), Some("↑ same message repeated 14 more times"));
+        assert_eq!(
+            note.as_deref(),
+            Some("↑ same message repeated 14 more times")
+        );
         // …and the next line after that has nothing to report.
         assert_eq!(collapse_repeat("third line"), (None, true));
 
@@ -1746,7 +1756,10 @@ mod tests {
         }
         let (note, write) = collapse_repeat(line);
         assert!(!write, "the repeat itself is still not written");
-        assert_eq!(note.as_deref(), Some("↑ same message repeated 50 more times"));
+        assert_eq!(
+            note.as_deref(),
+            Some("↑ same message repeated 50 more times")
+        );
         // The counter restarted, so the next line ends a fresh run.
         assert_eq!(collapse_repeat(line), (None, false));
         assert_eq!(
@@ -1890,7 +1903,12 @@ mod tests {
         assert!(!free_checks_paused_for(&[], true, true));
 
         assert!(free_checks_paused_for(
-            &[AntigravityDesktop, AntigravityIde, AntigravityCli, AntigravityVscode],
+            &[
+                AntigravityDesktop,
+                AntigravityIde,
+                AntigravityCli,
+                AntigravityVscode
+            ],
             true,
             true,
         ));

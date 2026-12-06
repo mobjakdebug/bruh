@@ -306,10 +306,7 @@ pub fn install() {
                 return;
             }
         }
-        crate::utils::message_box(
-            crate::APP_NAME,
-            &format!("The program crashed.\n\n{what}"),
-        );
+        crate::utils::message_box(crate::APP_NAME, &format!("The program crashed.\n\n{what}"));
     }));
 }
 

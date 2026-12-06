@@ -704,8 +704,9 @@ mod tests {
 
         // `binary_targets` finds it.
         let found = targets(&inst);
+        let expected = fs::canonicalize(&agy).unwrap();
         assert!(
-            found.contains(&agy),
+            found.contains(&agy) || found.contains(&expected),
             "agy.exe must be a target: {:?}",
             found
         );

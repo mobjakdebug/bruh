@@ -33,9 +33,7 @@ impl Setting {
                 .as_u64()
                 .and_then(|value| u16::try_from(value).ok())
                 .map(Self::Number)
-                .ok_or_else(|| {
-                    "Antigravity IDE: serverPort must be between 0 and 65535".into()
-                }),
+                .ok_or_else(|| "Antigravity IDE: serverPort must be between 0 and 65535".into()),
             Ok(serde_json::Value::String(text)) => Ok(Self::Text(text)),
             Ok(serde_json::Value::Null) => Ok(Self::Null),
             _ => Err("Antigravity IDE: invalid serverPort value".into()),
@@ -114,7 +112,8 @@ fn backup_path() -> PathBuf {
 }
 
 pub(super) fn settings_path() -> Result<PathBuf, String> {
-    let root = std::env::var_os("APPDATA").ok_or("Antigravity IDE settings directory was not found")?;
+    let root =
+        std::env::var_os("APPDATA").ok_or("Antigravity IDE settings directory was not found")?;
     Ok(PathBuf::from(root).join("Antigravity IDE/User/settings.json"))
 }
 
@@ -182,11 +181,7 @@ impl Hub {
         match value.port()? {
             port if port == self.port => return Ok(()),
             0 if self.port == DEFAULT_PORT => {}
-            _ => {
-                return Err(
-                    "Antigravity IDE backend port changed. Restart AI Unlocker.".into(),
-                )
-            }
+            _ => return Err("Antigravity IDE backend port changed. Restart AI Unlocker.".into()),
         }
 
         if backup()?.is_none() {

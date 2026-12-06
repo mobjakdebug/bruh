@@ -833,8 +833,8 @@ fn maybe_refresh_dns_ai_endpoints() {
     }
 
     thread::spawn(|| {
-        let result = fetch_https_json(DNS_AI_ENDPOINTS_URL)
-            .and_then(|bytes| parse_dns_ai_endpoints(&bytes));
+        let result =
+            fetch_https_json(DNS_AI_ENDPOINTS_URL).and_then(|bytes| parse_dns_ai_endpoints(&bytes));
         let Ok(mut state) = dns_ai_state().lock() else {
             return;
         };
@@ -2881,7 +2881,10 @@ mod tests {
 
     #[test]
     fn dns_ai_is_the_only_builtin_and_no_doh_address_leaks_to_nrpt() {
-        let builtin: Vec<_> = PROVIDERS.iter().filter(|p| !matches!(p.transport, Transport::Custom)).collect();
+        let builtin: Vec<_> = PROVIDERS
+            .iter()
+            .filter(|p| !matches!(p.transport, Transport::Custom))
+            .collect();
         assert_eq!(builtin.len(), 1);
         assert_eq!(builtin[0].name, "dns-ai.ru");
         assert!(matches!(builtin[0].transport, Transport::Doh(_)));

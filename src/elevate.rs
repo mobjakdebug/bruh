@@ -50,7 +50,7 @@ pub fn revert_files(inst: &Path) -> Reverted {
     for (label, res) in crate::patch_ide::unpatch_ide_js(inst) {
         match res {
             Ok(true) => out.files += 1,
-            Ok(false) => {},
+            Ok(false) => {}
             Err(e) => out.errors.push(format!("{label}: {e}")),
         }
     }
@@ -197,7 +197,8 @@ fn elevated_output(exe: &Path, flag: &str, inst: &Path) -> std::io::Result<std::
 #[cfg(not(target_os = "windows"))]
 pub fn patch_as_root(inst: &Path) -> Result<Elevated, String> {
     use std::process::Command;
-    let exe = std::env::current_exe().map_err(|e| format!("Could not locate the executable: {e}"))?;
+    let exe =
+        std::env::current_exe().map_err(|e| format!("Could not locate the executable: {e}"))?;
     let out = elevated_output(&exe, PATCH_ROOT_FLAG, inst).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             format!(
@@ -304,7 +305,8 @@ fn parse_report(stdout: &str) -> Result<Elevated, String> {
 #[cfg(not(target_os = "windows"))]
 pub fn unpatch_as_root(inst: &Path) -> Result<Reverted, String> {
     use std::process::Command;
-    let exe = std::env::current_exe().map_err(|e| format!("Could not locate the executable: {e}"))?;
+    let exe =
+        std::env::current_exe().map_err(|e| format!("Could not locate the executable: {e}"))?;
     let out = elevated_output(&exe, UNPATCH_ROOT_FLAG, inst).map_err(|e| {
         if e.kind() == std::io::ErrorKind::NotFound {
             format!(
@@ -385,7 +387,10 @@ mod tests {
         )
         .expect("done");
         assert_eq!(done.files, 2);
-        assert_eq!(done.errors, vec!["language_server: access denied".to_string()]);
+        assert_eq!(
+            done.errors,
+            vec!["language_server: access denied".to_string()]
+        );
         assert_eq!(done.warnings, vec!["app.asar".to_string()]);
         assert!(super::parse_reverted("FILES\t2\n").is_none());
     }
@@ -394,8 +399,9 @@ mod tests {
 
     #[test]
     fn the_helpers_report_reads_back() {
-        let done = parse_report("OK\tAntigravity IDE\nWARN\tOverride was not removed\nPROXYVAR\t1\t0\n")
-            .expect("ok");
+        let done =
+            parse_report("OK\tAntigravity IDE\nWARN\tOverride was not removed\nPROXYVAR\t1\t0\n")
+                .expect("ok");
         assert_eq!(done.label, "Antigravity IDE");
         assert_eq!(done.warnings, vec!["Override was not removed".to_string()]);
         assert!(done.proxy_var && !done.proxy_var_retryable);

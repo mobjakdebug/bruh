@@ -207,14 +207,7 @@ fn tcp_owner_pid(class: u32, matches: impl Fn(&[u32]) -> bool) -> Option<u32> {
 
     let mut size = 0u32;
     unsafe {
-        GetExtendedTcpTable(
-            std::ptr::null_mut(),
-            &mut size,
-            0,
-            AF_INET,
-            class,
-            0,
-        );
+        GetExtendedTcpTable(std::ptr::null_mut(), &mut size, 0, AF_INET, class, 0);
     }
     // A little slack: the table can grow between the two calls.
     let mut buf = vec![0u32; (size as usize / 4) + 64];

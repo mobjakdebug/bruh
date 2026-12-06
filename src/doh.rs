@@ -921,7 +921,10 @@ fn read_reply(
         // An end before END_STREAM is a cut, not an answer - even with some
         // DATA in hand, those bytes are a truncated DNS message.
         if n == 0 {
-            return Err(lost(started, format!("{}: server closed the connection", ip)));
+            return Err(lost(
+                started,
+                format!("{}: server closed the connection", ip),
+            ));
         }
         buf.extend_from_slice(&chunk[..n]);
     }
@@ -1321,7 +1324,10 @@ mod tests {
         script.extend_from_slice(&frame(FRAME_DATA, FLAG_END_STREAM, 3, b"ok"));
         let answer = read_stream(&mut scripted(script), &mut Vec::new(), 3).unwrap();
         assert_eq!(answer.body, b"ok");
-        assert!(answer.last, "connection is not returned to the pool after GOAWAY");
+        assert!(
+            answer.last,
+            "connection is not returned to the pool after GOAWAY"
+        );
     }
 
     /// GOAWAY below our stream: the server says it will not process it. That is
@@ -1364,7 +1370,10 @@ mod tests {
         let s = Duration::from_secs;
         assert!(takeable(t0, 0, t0));
         assert!(takeable(t0, 1, t0 + s(19)));
-        assert!(!takeable(t0, 1, t0 + IDLE_LIMIT), "20 seconds idle is too long");
+        assert!(
+            !takeable(t0, 1, t0 + IDLE_LIMIT),
+            "20 seconds idle is too long"
+        );
         assert!(!takeable(t0, 1, t0 + s(29)));
         assert!(takeable(t0, MAX_REQUESTS - 1, t0 + s(1)));
         assert!(!takeable(t0, MAX_REQUESTS, t0 + s(1)));
@@ -1525,7 +1534,10 @@ mod tests {
             .filter(|&ip| node_resumes(ep, ip))
             .collect();
         for ip in ips.iter().filter(|ip| !resuming.contains(ip)) {
-            println!("{}: node does not accept even its own tickets — skipped", ip);
+            println!(
+                "{}: node does not accept even its own tickets — skipped",
+                ip
+            );
         }
         assert!(!resuming.is_empty(), "no node resumes sessions");
         let q = dns_client::build_query("cloudcode-pa.googleapis.com", 0x5151);
@@ -1677,7 +1689,10 @@ mod tests {
         for (i, addr) in ep.addrs.iter().enumerate() {
             let ip: IpAddr = addr.parse().unwrap();
             if !node_resumes(ep, ip) {
-                println!("{}: node does not accept even its own tickets — skipped", ip);
+                println!(
+                    "{}: node does not accept even its own tickets — skipped",
+                    ip
+                );
                 continue;
             }
             let mut kinds = String::new();
@@ -1732,10 +1747,7 @@ mod tests {
         let mut on = 0usize;
         let mut sent = 0u16;
         while carried <= 70_000 {
-            assert!(
-                sent < 300,
-                "no connection carried 70 KB in 300 requests"
-            );
+            assert!(sent < 300, "no connection carried 70 KB in 300 requests");
             let name = ["microsoft.com", "amazon.com"][sent as usize % 2];
             let q = txt_query(name, 0x3000 + sent);
             let reply = query_one(&pool, ep, ip, &q, Duration::from_secs(8))

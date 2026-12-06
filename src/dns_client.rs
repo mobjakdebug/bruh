@@ -506,7 +506,8 @@ pub fn query_raw_via(
     if_index: u32,
     timeout: Duration,
 ) -> Result<Vec<u8>, String> {
-    let sock = UdpSocket::bind(("0.0.0.0", 0)).map_err(|_| "No UDP socket available".to_string())?;
+    let sock =
+        UdpSocket::bind(("0.0.0.0", 0)).map_err(|_| "No UDP socket available".to_string())?;
     if if_index != 0 {
         sys::bind_socket_to_interface(&sock, if_index)?;
     }

@@ -242,14 +242,7 @@ mod windows_impl {
         }
         let mut wide = vec![0u16; needed as usize];
         let written = unsafe {
-            MultiByteToWideChar(
-                CP_OEMCP,
-                0,
-                bytes.as_ptr(),
-                cb,
-                wide.as_mut_ptr(),
-                needed,
-            )
+            MultiByteToWideChar(CP_OEMCP, 0, bytes.as_ptr(), cb, wide.as_mut_ptr(), needed)
         };
         if written <= 0 {
             return String::from_utf8_lossy(bytes).into_owned();
@@ -322,8 +315,9 @@ mod windows_impl {
                         while unsafe { *sid_ptr.add(len) } != 0 {
                             len += 1;
                         }
-                        let sid =
-                            String::from_utf16_lossy(unsafe { std::slice::from_raw_parts(sid_ptr, len) });
+                        let sid = String::from_utf16_lossy(unsafe {
+                            std::slice::from_raw_parts(sid_ptr, len)
+                        });
                         unsafe {
                             LocalFree(sid_ptr as HLOCAL);
                         }
@@ -336,9 +330,7 @@ mod windows_impl {
         }
 
         let user = env::var("USERNAME").ok().filter(|s| !s.trim().is_empty())?;
-        let domain = env::var("USERDOMAIN")
-            .ok()
-            .filter(|s| !s.trim().is_empty());
+        let domain = env::var("USERDOMAIN").ok().filter(|s| !s.trim().is_empty());
         Some(match domain {
             Some(dom) => format!("{dom}\\{user}"),
             None => user,
@@ -462,7 +454,10 @@ mod windows_impl {
         if out.status.success() {
             Ok(())
         } else {
-            Err(output_error_text(&out, "Could not register the scheduled task"))
+            Err(output_error_text(
+                &out,
+                "Could not register the scheduled task",
+            ))
         }
     }
 
@@ -523,16 +518,7 @@ mod windows_impl {
         let tr = format!("\"{}\" {}", dst.display(), flag);
         let mut create = Command::new("schtasks");
         create.args([
-            "/Create",
-            "/TN",
-            task_name,
-            "/SC",
-            "ONLOGON",
-            "/TR",
-            &tr,
-            "/RL",
-            "LIMITED",
-            "/F",
+            "/Create", "/TN", task_name, "/SC", "ONLOGON", "/TR", &tr, "/RL", "LIMITED", "/F",
         ]);
         let out = bounded_output(no_window(&mut create), HELPER_LIMIT)
             .ok_or_else(|| "schtasks /Create did not respond".to_string())?;
@@ -674,7 +660,9 @@ mod windows_impl {
             )
         };
         if rc != 0 {
-            return Err(format!("Could not write value '{value_name}' in HKCU\\{subkey} (code {rc})"));
+            return Err(format!(
+                "Could not write value '{value_name}' in HKCU\\{subkey} (code {rc})"
+            ));
         }
         Ok(())
     }
@@ -696,12 +684,16 @@ mod windows_impl {
             return Ok(());
         }
         if rc != 0 || hkey.is_null() {
-            return Err(format!("Could not open HKCU\\{subkey} for removal (code {rc})"));
+            return Err(format!(
+                "Could not open HKCU\\{subkey} for removal (code {rc})"
+            ));
         }
         let _guard = RegKeyHandle(hkey);
         let rc = unsafe { RegDeleteValueW(hkey, name_w.as_ptr()) };
         if rc != 0 && rc != ERROR_FILE_NOT_FOUND {
-            return Err(format!("Could not remove value '{value_name}' from HKCU\\{subkey} (code {rc})"));
+            return Err(format!(
+                "Could not remove value '{value_name}' from HKCU\\{subkey} (code {rc})"
+            ));
         }
         Ok(())
     }
@@ -748,7 +740,13 @@ mod windows_impl {
     }
 
     fn task_result_hint(code: &str) -> &'static str {
-        match code.trim().trim_start_matches("0x").trim_start_matches("0X").to_ascii_uppercase().as_str() {
+        match code
+            .trim()
+            .trim_start_matches("0x")
+            .trim_start_matches("0X")
+            .to_ascii_uppercase()
+            .as_str()
+        {
             "80070002" | "800700E1" => "; service file is blocked or was removed by antivirus",
             "80070422" => "; Windows Task Scheduler service is disabled",
             "80070569" | "80070520" | "8007052E" | "8004130F" | "41303" => {
@@ -772,7 +770,8 @@ mod windows_impl {
         let dir = install_dir();
         let dst = installed_exe();
 
-        fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
         // Remove the standalone watchdog task first so it cannot respawn
         // `ag_dns.exe --watchdog` while we stop and verify the relay.
         let _ = remove_watchdog_task();
@@ -902,7 +901,10 @@ mod windows_impl {
             error.push_str(&format!("\n{method} — {reason}"));
         }
         if let Some(code) = last_task_result() {
-            error.push_str(&format!("\nTask result code 0x{code}{}", task_result_hint(&code)));
+            error.push_str(&format!(
+                "\nTask result code 0x{code}{}",
+                task_result_hint(&code)
+            ));
         }
         Err(error)
     }
@@ -1029,7 +1031,8 @@ mod windows_impl {
         }
         let src = env::current_exe().map_err(|e| format!("Could not find the EXE path: {}", e))?;
         let dir = install_dir();
-        fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
         // An older watchdog may be running the copy about to be replaced.
         disable_watchdog();
         stop_process();
@@ -1407,8 +1410,12 @@ mod windows_impl {
             let name = "AG Unlocker Test";
             assert!(!run_key_exists_in(&subkey, name));
 
-            set_run_key_in(&subkey, name, r#""C:\ProgramData\AGUnlocker\ag_dns.exe" --dns-forwarder"#)
-                .unwrap();
+            set_run_key_in(
+                &subkey,
+                name,
+                r#""C:\ProgramData\AGUnlocker\ag_dns.exe" --dns-forwarder"#,
+            )
+            .unwrap();
             assert!(run_key_exists_in(&subkey, name));
 
             remove_run_key_in(&subkey, name).unwrap();
@@ -1533,7 +1540,8 @@ mod unix_impl {
 
         let up = unit_path();
         if let Some(p) = up.parent() {
-            fs::create_dir_all(p).map_err(|e| format!("Could not create {}: {}", p.display(), e))?;
+            fs::create_dir_all(p)
+                .map_err(|e| format!("Could not create {}: {}", p.display(), e))?;
         }
         // The window finds the service's `gate.json` through `log_dir()`, which
         // follows `XDG_DATA_HOME`. The systemd user manager does not always carry
@@ -1594,10 +1602,12 @@ mod unix_impl {
     /// Puts this exe where the units run it from. True when the copy on disk
     /// changed (a unit already running it then has to be restarted).
     fn install_copy() -> Result<bool, String> {
-        let src = std::env::current_exe().map_err(|e| format!("Could not find the EXE path: {}", e))?;
+        let src =
+            std::env::current_exe().map_err(|e| format!("Could not find the EXE path: {}", e))?;
         let dir = install_dir();
         let exe = installed_exe();
-        fs::create_dir_all(&dir).map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
+        fs::create_dir_all(&dir)
+            .map_err(|e| format!("Could not create {}: {}", dir.display(), e))?;
         // Copy self so the unit survives the download folder being moved/removed.
         //
         // Never *over* the installed copy: Linux will not open a file a process
@@ -1654,7 +1664,8 @@ mod unix_impl {
         let replaced = install_copy()?;
         let up = watchdog_unit_path();
         if let Some(p) = up.parent() {
-            fs::create_dir_all(p).map_err(|e| format!("Could not create {}: {}", p.display(), e))?;
+            fs::create_dir_all(p)
+                .map_err(|e| format!("Could not create {}: {}", p.display(), e))?;
         }
         let unit = unit_text("AI Unlocker auto-patch", WATCHDOG_FLAG);
         let unit_changed = fs::read_to_string(&up).map_or(true, |old| old != unit);

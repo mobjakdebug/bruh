@@ -358,7 +358,9 @@ pub fn record_failure(kind: Kind) {
 pub fn probe_failed(kind: Kind) {
     // Background checks use separate connections. A failed new connection is
     // weaker evidence than a model answer on the still-open current one.
-    if is_streaming(kind) { return; }
+    if is_streaming(kind) {
+        return;
+    }
     record_failure(kind);
     stumble_for(kind, PROBE_STUMBLE_FOR);
 }
@@ -690,7 +692,9 @@ pub fn leader() -> Option<Kind> {
 /// in the log when it changed. Run once per warm pass, after the probes.
 pub fn refresh_leader(usable: impl Fn(Kind) -> bool) {
     let s = snapshot();
-    if s.leader.is_some_and(is_streaming) { return; }
+    if s.leader.is_some_and(is_streaming) {
+        return;
+    }
     let order = order_with(&s, usable);
     let Some(&best) = order.first() else {
         return;
@@ -1373,9 +1377,18 @@ pub fn dns_endpoint(id: u64) -> Option<(String, std::net::Ipv4Addr)> {
 }
 
 pub fn streaming_dns_endpoints(host: &str) -> Vec<std::net::Ipv4Addr> {
-    let Ok(list) = TUNNELS.lock() else { return Vec::new(); };
-    list.iter().filter(|t| t.kind == Kind::Direct && t.host == host
-        && t.closed.is_none() && t.answered_at.is_some()).filter_map(|t| t.peer).collect()
+    let Ok(list) = TUNNELS.lock() else {
+        return Vec::new();
+    };
+    list.iter()
+        .filter(|t| {
+            t.kind == Kind::Direct
+                && t.host == host
+                && t.closed.is_none()
+                && t.answered_at.is_some()
+        })
+        .filter_map(|t| t.peer)
+        .collect()
 }
 
 pub fn is_streaming(kind: Kind) -> bool {
@@ -2149,9 +2162,20 @@ mod tests {
         probe_failed(Kind::Exits);
         record(Kind::Relay, ms(1));
         refresh_leader(|k| matches!(k, Kind::Exits | Kind::Relay));
-        assert_eq!(latency(Kind::Exits), measured, "a failed background probe cannot erase live proof");
-        assert_eq!(leader(), Some(Kind::Exits), "a faster probe cannot move a streaming leader");
-        assert_eq!(order(|k| matches!(k, Kind::Exits | Kind::Relay))[0], Kind::Exits);
+        assert_eq!(
+            latency(Kind::Exits),
+            measured,
+            "a failed background probe cannot erase live proof"
+        );
+        assert_eq!(
+            leader(),
+            Some(Kind::Exits),
+            "a faster probe cannot move a streaming leader"
+        );
+        assert_eq!(
+            order(|k| matches!(k, Kind::Exits | Kind::Relay))[0],
+            Kind::Exits
+        );
 
         match blame(Kind::Exits) {
             Blamed::Streaming { to_client, .. } => assert_eq!(to_client, 8 * 1024),

@@ -238,12 +238,16 @@ pub fn remove_dns_nrpt() {}
 
 /// Full rollback must report errors instead of the legacy best-effort cleanup.
 #[cfg(not(target_os = "windows"))]
-pub fn remove_dns_nrpt_checked() -> Result<(), String> { Ok(()) }
+pub fn remove_dns_nrpt_checked() -> Result<(), String> {
+    Ok(())
+}
 
 #[cfg(target_os = "windows")]
 pub fn remove_dns_nrpt_checked() -> Result<(), String> {
     let mut errors = Vec::new();
-    if let Err(e) = hosts_pin::remove_entries() { errors.push(e); }
+    if let Err(e) = hosts_pin::remove_entries() {
+        errors.push(e);
+    }
     let script = format!(
         "$ErrorActionPreference='Stop'; $fail=@(); \
          try {{ Get-DnsClientNrptRule | Where-Object {{$_.Comment -in @({})}} | \
@@ -260,13 +264,19 @@ pub fn remove_dns_nrpt_checked() -> Result<(), String> {
         ps_string_list(&all_tags())
     );
     match powershell(&script) {
-        Some(out) if out.status.success() => {},
+        Some(out) if out.status.success() => {}
         Some(out) => errors.push(String::from_utf8_lossy(&out.stderr).trim().to_string()),
         None => errors.push("DNS cleanup timed out".into()),
     }
-    if let Err(e) = egress::remove_legacy_routes_checked() { errors.push(e); }
+    if let Err(e) = egress::remove_legacy_routes_checked() {
+        errors.push(e);
+    }
     invalidate_cache();
-    if errors.is_empty() { Ok(()) } else { Err(errors.join("; ")) }
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
+    }
 }
 
 #[cfg(target_os = "windows")]

@@ -102,7 +102,8 @@ pub(super) fn update_dialog(app: &mut App, ctx: &egui::Context) {
         if let Some(result) = ready(rx) {
             if app.is_busy() && result.is_ok() {
                 app.app_update = Update::Error(
-                    "Wait for the current settings to finish applying, then try the update again.".into(),
+                    "Wait for the current settings to finish applying, then try the update again."
+                        .into(),
                 );
                 return;
             }

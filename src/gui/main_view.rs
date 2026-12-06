@@ -146,7 +146,12 @@ pub fn view(app: &mut App, ui: &mut egui::Ui) {
             .show(ui, |ui| {
                 ui.horizontal_centered(|ui| {
                     ui.add(egui::Spinner::new().size(21.0).color(colors.on_accent));
-                    ui.label(egui::RichText::new(progress).size(14.0).strong().color(colors.on_accent));
+                    ui.label(
+                        egui::RichText::new(progress)
+                            .size(14.0)
+                            .strong()
+                            .color(colors.on_accent),
+                    );
                 });
             });
     }
@@ -171,14 +176,14 @@ pub fn view(app: &mut App, ui: &mut egui::Ui) {
                     .show(ui, |ui| page_content(app, ui));
                 return;
             }
-                egui::ScrollArea::vertical()
-                    .id_salt(("main-page", app.main_view.page))
-                    .auto_shrink([false, false])
-                    .show(ui, |ui| {
-                        egui::Frame::new()
-                            .inner_margin(egui::Margin::symmetric(24, 14))
-                            .show(ui, |ui| page_content(app, ui));
-                    });
+            egui::ScrollArea::vertical()
+                .id_salt(("main-page", app.main_view.page))
+                .auto_shrink([false, false])
+                .show(ui, |ui| {
+                    egui::Frame::new()
+                        .inner_margin(egui::Margin::symmetric(24, 14))
+                        .show(ui, |ui| page_content(app, ui));
+                });
         });
     deactivation_dialog(app, ui.ctx());
 }
@@ -360,7 +365,10 @@ fn split_word_tokens(text: &str) -> Vec<&str> {
 
 fn render_inline_text(ui: &mut egui::Ui, text: &str, size: f32, color: egui::Color32) {
     let segments = parse_inline_links(text);
-    if segments.iter().all(|s| matches!(s, InlineSegment::Plain(_))) {
+    if segments
+        .iter()
+        .all(|s| matches!(s, InlineSegment::Plain(_)))
+    {
         ui.add(egui::Label::new(egui::RichText::new(text).size(size).color(color)).wrap());
         return;
     }
@@ -402,7 +410,11 @@ fn render_inline_text(ui: &mut egui::Ui, text: &str, size: f32, color: egui::Col
 fn tariff_card(ui: &mut egui::Ui, section: &TariffSection, highlight: bool) {
     let colors = theme::palette(ui);
     let fill = if highlight { colors.soft } else { colors.card };
-    let title_color = if highlight { colors.accent_text } else { colors.text };
+    let title_color = if highlight {
+        colors.accent_text
+    } else {
+        colors.text
+    };
     egui::Frame::new()
         .fill(fill)
         .stroke(egui::Stroke::new(1.0, colors.line))
@@ -454,14 +466,28 @@ fn tariffs_page(ui: &mut egui::Ui) {
         .auto_shrink([false, false])
         .show(ui, |ui| {
             ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                ui.add(egui::Label::new(egui::RichText::new(&doc.intro).size(13.5).color(colors.text)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&doc.intro)
+                            .size(13.5)
+                            .color(colors.text),
+                    )
+                    .wrap(),
+                );
                 ui.add_space(12.0);
                 ui.columns(2, |cols| {
                     tariff_card(&mut cols[0], &doc.free, false);
                     tariff_card(&mut cols[1], &doc.paid, true);
                 });
                 ui.add_space(12.0);
-                ui.add(egui::Label::new(egui::RichText::new(&doc.outro).size(13.5).color(colors.muted)).wrap());
+                ui.add(
+                    egui::Label::new(
+                        egui::RichText::new(&doc.outro)
+                            .size(13.5)
+                            .color(colors.muted),
+                    )
+                    .wrap(),
+                );
                 ui.add_space(8.0);
             });
         });
@@ -552,11 +578,7 @@ fn license(app: &mut App, ui: &mut egui::Ui) {
                 let divider_x = (left_rect.right() + right_rect.left()) / 2.0;
                 let top = left_rect.top().min(right_rect.top());
                 let bottom = left_rect.bottom().max(right_rect.bottom());
-                painter.vline(
-                    divider_x,
-                    top..=bottom,
-                    egui::Stroke::new(1.0, colors.line),
-                );
+                painter.vline(divider_x, top..=bottom, egui::Stroke::new(1.0, colors.line));
             }
             #[cfg(not(windows))]
             let _ = paid;
@@ -574,7 +596,9 @@ fn license(app: &mut App, ui: &mut egui::Ui) {
                 };
                 if let Some((color, text)) = free_msg {
                     ui.add_space(3.0);
-                    ui.add(egui::Label::new(egui::RichText::new(text).size(12.0).color(color)).wrap());
+                    ui.add(
+                        egui::Label::new(egui::RichText::new(text).size(12.0).color(color)).wrap(),
+                    );
                 }
             }
         });
@@ -607,10 +631,7 @@ fn submit_group_key(app: &mut App, text: String) {
 }
 
 fn maybe_auto_activate_free_from_text(app: &mut App, text: &str) -> bool {
-    if app.main_view.free_manual_activate
-        || app.is_busy()
-        || app.main_view.saving_proxy.is_some()
-    {
+    if app.main_view.free_manual_activate || app.is_busy() || app.main_view.saving_proxy.is_some() {
         return false;
     }
     let Some(key) = crate::group_key::looks_like_key(text) else {
@@ -625,12 +646,7 @@ fn maybe_auto_activate_free_from_text(app: &mut App, text: &str) -> bool {
     true
 }
 
-fn free_license_block(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    saved: bool,
-    state: Option<&State>,
-) {
+fn free_license_block(app: &mut App, ui: &mut egui::Ui, saved: bool, state: Option<&State>) {
     let colors = theme::palette(ui);
     let free_active = saved && matches!(state, Some(State::On));
     let free_rejected = saved && matches!(state, Some(State::Partial(_)));
@@ -746,10 +762,7 @@ fn free_license_block(
                 app.group_key_input = text.trim().to_string();
             }
         }
-        if !reject_bot_command_if_present(app)
-            && !app.main_view.free_manual_activate
-            && enabled
-        {
+        if !reject_bot_command_if_present(app) && !app.main_view.free_manual_activate && enabled {
             let current = app.group_key_input.clone();
             maybe_auto_activate_free_from_text(app, &current);
         }
@@ -854,7 +867,10 @@ fn paid_status_line(
                 ),
             ))
         } else if app.paid_activation.license_started() {
-            Some((colors.muted, "Checking the PAID license expiration date".to_string()))
+            Some((
+                colors.muted,
+                "Checking the PAID license expiration date".to_string(),
+            ))
         } else {
             Some((
                 colors.muted,
@@ -1166,11 +1182,7 @@ fn status_card(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-fn route_badge_box(
-    ui: &mut egui::Ui,
-    route: &str,
-    colors: &theme::Palette,
-) -> egui::Rect {
+fn route_badge_box(ui: &mut egui::Ui, route: &str, colors: &theme::Palette) -> egui::Rect {
     let target_w = ui.available_width().max(220.0);
     egui::Frame::new()
         .fill(colors.bg)
@@ -1180,8 +1192,17 @@ fn route_badge_box(
         .show(ui, |ui| {
             ui.set_min_width((target_w - 28.0).max(180.0));
             ui.vertical(|ui| {
-                ui.label(egui::RichText::new("Active route").size(11.5).color(colors.muted));
-                ui.label(egui::RichText::new(route).size(14.5).strong().color(colors.text));
+                ui.label(
+                    egui::RichText::new("Active route")
+                        .size(11.5)
+                        .color(colors.muted),
+                );
+                ui.label(
+                    egui::RichText::new(route)
+                        .size(14.5)
+                        .strong()
+                        .color(colors.text),
+                );
             });
         })
         .response
@@ -1530,7 +1551,8 @@ fn integration_row(
             }
             if let Some(path) = &row.path {
                 if row.patched == Some(false)
-                    && widgets::command(ui, widgets::REPAIR, "Apply patch", false, enabled).clicked()
+                    && widgets::command(ui, widgets::REPAIR, "Apply patch", false, enabled)
+                        .clicked()
                 {
                     app.worker.send(Cmd::PatchInstall(path.clone()));
                 }
@@ -1699,11 +1721,8 @@ fn paid_group_section(
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     let mut on = item.active;
                     let implemented = item.app.paid_implemented();
-                    let can_toggle = cfg!(windows)
-                        && idle
-                        && item.found
-                        && implemented
-                        && (paid_eligible || on);
+                    let can_toggle =
+                        cfg!(windows) && idle && item.found && implemented && (paid_eligible || on);
                     let tip = if let Some(reason) = item.app.unavailable_reason() {
                         reason
                     } else if !item.found {
@@ -1721,7 +1740,11 @@ fn paid_group_section(
                         *toggle_app = Some((item.app, on));
                     }
                     if !item.found {
-                        ui.label(egui::RichText::new("Not found").size(13.0).color(colors.muted));
+                        ui.label(
+                            egui::RichText::new("Not found")
+                                .size(13.0)
+                                .color(colors.muted),
+                        );
                     } else if let Some(reason) = item.app.unavailable_reason() {
                         ui.label(egui::RichText::new(reason).size(13.0).color(colors.muted));
                     }
@@ -2113,14 +2136,9 @@ fn proxy_field(app: &mut App, ui: &mut egui::Ui, cap: Cap) {
         } else {
             &mut app.group_key_input
         };
-        let can_save = enabled
-            && !bot_cmd_rejected
-            && ((!enabling && own) || !value.trim().is_empty());
-        let save_text = if enabling {
-            "Save and enable"
-        } else {
-            "Save"
-        };
+        let can_save =
+            enabled && !bot_cmd_rejected && ((!enabling && own) || !value.trim().is_empty());
+        let save_text = if enabling { "Save and enable" } else { "Save" };
         let enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
         submitted = widgets::command(ui, widgets::CHECK, save_text, false, can_save).clicked()
             || (can_save && enter);
@@ -2209,9 +2227,13 @@ fn cap_row(app: &mut App, ui: &mut egui::Ui, cap: Cap) {
         if needs_admin_now {
             ui.horizontal(|ui| {
                 ui.label(
-                    egui::RichText::new(state.note().unwrap_or("Administrator privileges are required"))
-                        .size(12.0)
-                        .color(colors.warn),
+                    egui::RichText::new(
+                        state
+                            .note()
+                            .unwrap_or("Administrator privileges are required"),
+                    )
+                    .size(12.0)
+                    .color(colors.warn),
                 );
                 if ui
                     .link(
@@ -2279,14 +2301,7 @@ fn journal(app: &mut App, ui: &mut egui::Ui) {
             super::update_controls::update_button(app, ui);
             #[cfg(windows)]
             elevate_button(app, ui);
-            if widgets::command(
-                ui,
-                widgets::COPY,
-                "Copy log",
-                false,
-                !app.log.is_empty(),
-            )
-            .clicked()
+            if widgets::command(ui, widgets::COPY, "Copy log", false, !app.log.is_empty()).clicked()
             {
                 let copied = crate::utils::set_clipboard_text(&journal_text(&app.log));
                 app.main_view.log_copied = Some((Instant::now(), copied));
@@ -2598,14 +2613,19 @@ mod panel_tests {
                 egui::CentralPanel::default().show(root, |ui| {
                     expected_color = theme::palette(ui).text;
                     paid_group_section(
-                        &mut state, ui, "ChatGPT", PaidGroup::Codex,
+                        &mut state,
+                        ui,
+                        "ChatGPT",
+                        PaidGroup::Codex,
                         &[PaidAppStatus {
                             app: PaidApp::ChatGptDesktop,
                             found: false,
                             path_hint: None,
                             active: false,
                         }],
-                        true, false, &mut None,
+                        true,
+                        false,
+                        &mut None,
                     );
                 });
             });
@@ -2616,12 +2636,18 @@ mod panel_tests {
             });
             let primitives = ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
             output.drop_without_applying_deltas();
-            let icon = primitives.iter().find_map(|item| match &item.primitive {
-                egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture => Some(mesh),
-                _ => None,
-            }).expect("ChatGPT group icon");
+            let icon = primitives
+                .iter()
+                .find_map(|item| match &item.primitive {
+                    egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture => Some(mesh),
+                    _ => None,
+                })
+                .expect("ChatGPT group icon");
             let title = title.expect("ChatGPT group title");
-            assert!(icon.vertices.iter().any(|vertex| vertex.color == expected_color));
+            assert!(icon
+                .vertices
+                .iter()
+                .any(|vertex| vertex.color == expected_color));
             assert!(icon.vertices.iter().all(|vertex| vertex.pos.x < title));
         }
     }
@@ -2655,7 +2681,9 @@ mod panel_tests {
             PaidAppStatus {
                 app: PaidApp::CodexCli,
                 found: true,
-                path_hint: Some(r"C:\Users\Test\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe".into()),
+                path_hint: Some(
+                    r"C:\Users\Test\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe".into(),
+                ),
                 active: false,
             },
             PaidAppStatus {
@@ -2714,23 +2742,36 @@ mod panel_tests {
         let mut switch = None;
         let output = ctx.run_ui(
             egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, egui::vec2(940.0, 650.0))),
+                screen_rect: Some(egui::Rect::from_min_size(
+                    egui::Pos2::ZERO,
+                    egui::vec2(940.0, 650.0),
+                )),
                 ..Default::default()
             },
             |root| {
                 egui::CentralPanel::default().show(root, |ui| {
                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let response = route_switch(ui, crate::paid::PaidApp::AntigravityIde, &mut false, true, "");
+                        let response = route_switch(
+                            ui,
+                            crate::paid::PaidApp::AntigravityIde,
+                            &mut false,
+                            true,
+                            "",
+                        );
                         switch = Some(response.rect);
                     });
                 });
             },
         );
         let position = |label| {
-            output.shapes.iter().find_map(|shape| match &shape.shape {
-                egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos.x),
-                _ => None,
-            }).expect("route label")
+            output
+                .shapes
+                .iter()
+                .find_map(|shape| match &shape.shape {
+                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos.x),
+                    _ => None,
+                })
+                .expect("route label")
         };
         let switch = switch.unwrap();
         assert!(position("FREE") < switch.left());
@@ -2921,9 +2962,7 @@ mod panel_tests {
                             headline_rect = ui
                                 .vertical(|ui| {
                                     ui.label(
-                                        egui::RichText::new("Model replied")
-                                            .size(22.0)
-                                            .strong(),
+                                        egui::RichText::new("Model replied").size(22.0).strong(),
                                     );
                                     ui.label("Last reply just now");
                                 })
@@ -3147,10 +3186,9 @@ mod panel_tests {
             });
         });
         let has_elevate_button = out.shapes.iter().any(|s| match &s.shape {
-            egui::epaint::Shape::Text(text) => text
-                .galley
-                .text()
-                .contains("Restart as administrator"),
+            egui::epaint::Shape::Text(text) => {
+                text.galley.text().contains("Restart as administrator")
+            }
             _ => false,
         });
         out.drop_without_applying_deltas();
@@ -3515,7 +3553,10 @@ mod panel_tests {
         let (out_init, init_texts, _, _) = run_overview(&mut app);
         let init_joined = init_texts.join("\n");
         assert!(bounds_in(&out_init, "Get FREE").is_some(), "{init_joined}");
-        assert!(bounds_in(&out_init, "Send command to Telegram").is_none(), "{init_joined}");
+        assert!(
+            bounds_in(&out_init, "Send command to Telegram").is_none(),
+            "{init_joined}"
+        );
         assert!(!init_joined.contains("Activate license"), "{init_joined}");
         out_init.drop_without_applying_deltas();
 
@@ -3524,12 +3565,16 @@ mod panel_tests {
         let (out_copied, copied_texts, copied_bottom, copied_panel_bottom) = run_overview(&mut app);
         let copied_joined = copied_texts.join("\n");
         let tg_btn = bounds_in(&out_copied, "Send command to Telegram").expect("TG button");
-        assert!(bounds_in(&out_copied, "Get FREE").is_none(), "{copied_joined}");
-        assert!(!copied_joined.contains("Activate license"), "{copied_joined}");
         assert!(
-            copied_joined.contains(
-                "Activation command copied. Send it to the Telegram group."
-            ),
+            bounds_in(&out_copied, "Get FREE").is_none(),
+            "{copied_joined}"
+        );
+        assert!(
+            !copied_joined.contains("Activate license"),
+            "{copied_joined}"
+        );
+        assert!(
+            copied_joined.contains("Activation command copied. Send it to the Telegram group."),
             "{copied_joined}"
         );
         assert!(
@@ -3732,11 +3777,6 @@ mod panel_tests {
             settings_joined.contains("user:password@address:port"),
             "{settings_joined}"
         );
-        assert!(
-            !settings_joined.contains("address:port"),
-            "{settings_joined}"
-        );
-
         app.main_view.open(Page::Overview);
         let overview_out = ctx.run_ui(
             egui::RawInput {
@@ -3762,10 +3802,7 @@ mod panel_tests {
             "{overview_joined}"
         );
         assert!(overview_joined.contains("Repair"), "{overview_joined}");
-        assert!(
-            overview_joined.contains("Copy path"),
-            "{overview_joined}"
-        );
+        assert!(overview_joined.contains("Copy path"), "{overview_joined}");
     }
 
     #[cfg(windows)]
@@ -3824,7 +3861,10 @@ mod panel_tests {
 
         // Valid-looking key auto-fills and sends Cmd::SetGroupKey once.
         let sample_key = format!("agk1.{}", "A".repeat(60));
-        assert!(maybe_auto_activate_free_from_text(&mut app, &format!("  {sample_key}  ")));
+        assert!(maybe_auto_activate_free_from_text(
+            &mut app,
+            &format!("  {sample_key}  ")
+        ));
         assert_eq!(app.group_key_input, sample_key);
         assert_eq!(app.main_view.saving_proxy, Some(Cap::GroupProxy));
         match worker_rx.try_recv() {
@@ -3851,7 +3891,9 @@ mod panel_tests {
 
     #[test]
     fn tariffs_json_parses_and_uses_english_copy() {
-        assert!(!TARIFFS_JSON.chars().any(|c| ('\u{0400}'..='\u{052f}').contains(&c)));
+        assert!(!TARIFFS_JSON
+            .chars()
+            .any(|c| ('\u{0400}'..='\u{052f}').contains(&c)));
         let doc = tariffs_doc();
         assert!(!doc.title.is_empty());
         assert!(!doc.intro.is_empty());
@@ -3948,7 +3990,10 @@ mod panel_tests {
             })
             .collect();
         output.drop_without_applying_deltas();
-        assert!(texts.iter().any(|t| t.contains("Patch applied")), "{texts:?}");
+        assert!(
+            texts.iter().any(|t| t.contains("Patch applied")),
+            "{texts:?}"
+        );
         assert!(!texts.iter().any(|t| t == "Disable"), "{texts:?}");
     }
 }

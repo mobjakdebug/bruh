@@ -278,8 +278,9 @@ impl PaidActivation {
             .name("paid-activation".into())
             .spawn(move || {
                 let result = match action {
-                    Action::Inspect => crate::paid_windows::running_for(&inspect_apps)
-                        .map(ResultValue::Inspected),
+                    Action::Inspect => {
+                        crate::paid_windows::running_for(&inspect_apps).map(ResultValue::Inspected)
+                    }
                     Action::Apply => crate::paid_windows::transition_apps(&apply_apps)
                         .map(|()| ResultValue::Applied),
                     Action::Register => device
@@ -378,8 +379,7 @@ impl PaidActivation {
                         return;
                     }
                     if let Some(transition) = self.pending_transition.take() {
-                        self.confirm =
-                            Some((transition.desired, transition.enable_mode, running));
+                        self.confirm = Some((transition.desired, transition.enable_mode, running));
                     }
                 }
                 Ok(ResultValue::Applied) => {
@@ -449,11 +449,7 @@ impl PaidActivation {
         }
     }
 
-    pub(super) fn view_compact(
-        &mut self,
-        ui: &mut egui::Ui,
-        found_paid_apps: &[PaidApp],
-    ) {
+    pub(super) fn view_compact(&mut self, ui: &mut egui::Ui, found_paid_apps: &[PaidApp]) {
         let selected = crate::paid::enabled();
         let idle = !self.busy();
         ui.horizontal_wrapped(|ui| {
@@ -510,10 +506,7 @@ impl PaidActivation {
             if response.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                 submitted = true;
             }
-            if ui
-                .add_enabled(idle, egui::Button::new("Connect"))
-                .clicked()
-            {
+            if ui.add_enabled(idle, egui::Button::new("Connect")).clicked() {
                 submitted = true;
             }
         });
@@ -530,11 +523,11 @@ impl PaidActivation {
             );
         } else if let Some((is_err, msg)) = &self.pin_note {
             ui.add_space(4.0);
-            ui.label(
-                egui::RichText::new(msg)
-                    .size(12.5)
-                    .color(if *is_err { colors.bad } else { colors.ok }),
-            );
+            ui.label(egui::RichText::new(msg).size(12.5).color(if *is_err {
+                colors.bad
+            } else {
+                colors.ok
+            }));
         }
     }
 
@@ -602,9 +595,11 @@ mod tests {
     #[test]
     fn registration_status_note_does_not_expose_device_code() {
         let code = "NH4JKVMNEK92";
-        let device: crate::paid::Device =
-            serde_json::from_str(&format!(r#"{{"code":"{code}","proof":"{}"}}"#, "0".repeat(64)))
-                .unwrap();
+        let device: crate::paid::Device = serde_json::from_str(&format!(
+            r#"{{"code":"{code}","proof":"{}"}}"#,
+            "0".repeat(64)
+        ))
+        .unwrap();
         let (tx, rx) = mpsc::channel();
         tx.send(Ok(ResultValue::Registered)).unwrap();
         let mut activation = PaidActivation {
@@ -616,7 +611,10 @@ mod tests {
         let ctx = egui::Context::default();
         activation.tick(&ctx);
         let note = activation.status_message().unwrap_or_default();
-        assert!(!note.contains(code), "note must not show device code: {note}");
+        assert!(
+            !note.contains(code),
+            "note must not show device code: {note}"
+        );
         assert_eq!(note, "Device registered.");
         assert_eq!(registration_note(true), "Storefront opened in the browser.");
         assert!(!registration_note(true).contains(code));

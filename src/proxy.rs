@@ -78,12 +78,7 @@ fn read_port_slot(atomic: &std::sync::atomic::AtomicU16, file: &PathBuf, default
     }
 }
 
-fn adopt_port_slot(
-    atomic: &std::sync::atomic::AtomicU16,
-    file: &PathBuf,
-    default: u16,
-    port: u16,
-) {
+fn adopt_port_slot(atomic: &std::sync::atomic::AtomicU16, file: &PathBuf, default: u16, port: u16) {
     atomic.store(port, std::sync::atomic::Ordering::Relaxed);
     // Never from a test: the file is the real user's, and the relay reads it.
     if cfg!(test) {
@@ -167,6 +162,7 @@ const CA_NAME: &str = "AG Unlocker local CA";
 // below, and runs the DNS route. `relay_available()` is the only symbol the rest
 // of the crate needs; everything else stays private to that module.
 #[cfg(relay)]
+#[rustfmt::skip]
 #[path = "relay.rs"]
 mod relay;
 // `relay_available` is used inside this module (`relay::relay_available()`); it is
@@ -202,6 +198,7 @@ pub fn note_relay_answer() {}
 // only because naming somebody else's free proxy in a public repository is how it
 // stops being one.
 #[cfg(exits)]
+#[rustfmt::skip]
 #[path = "exits.rs"]
 mod exits;
 #[cfg(exits)]
@@ -778,19 +775,26 @@ pub(crate) fn probe_dns_endpoint(host: &str, ip: Ipv4Addr, pin: u32) -> crate::d
     let probe = (|| {
         let mut sock = crate::net::connect((ip, 443).into(), Duration::from_secs(3), pin)
             .map_err(|e| e.to_string())?;
-        sock.set_read_timeout(Some(Duration::from_secs(3))).map_err(|e| e.to_string())?;
-        sock.set_write_timeout(Some(Duration::from_secs(3))).map_err(|e| e.to_string())?;
+        sock.set_read_timeout(Some(Duration::from_secs(3)))
+            .map_err(|e| e.to_string())?;
+        sock.set_write_timeout(Some(Duration::from_secs(3)))
+            .map_err(|e| e.to_string())?;
         let cutoff = sock.try_clone().map_err(|e| e.to_string())?;
         thread::scope(|scope| {
             let (tx, rx) = std::sync::mpsc::channel();
             scope.spawn(move || {
-                if matches!(rx.recv_timeout(Duration::from_secs(6)), Err(std::sync::mpsc::RecvTimeoutError::Timeout)) {
+                if matches!(
+                    rx.recv_timeout(Duration::from_secs(6)),
+                    Err(std::sync::mpsc::RecvTimeoutError::Timeout)
+                ) {
                     let _ = cutoff.shutdown(std::net::Shutdown::Both);
                 }
             });
             let result = (|| {
-                let name = rustls::pki_types::ServerName::try_from(host.to_string()).map_err(|e| e.to_string())?;
-                let mut tls = ClientConnection::new(probe_config(), name).map_err(|e| e.to_string())?;
+                let name = rustls::pki_types::ServerName::try_from(host.to_string())
+                    .map_err(|e| e.to_string())?;
+                let mut tls =
+                    ClientConnection::new(probe_config(), name).map_err(|e| e.to_string())?;
                 let mut stream = rustls::Stream::new(&mut tls, &mut sock);
                 write!(stream, "POST /v1internal:loadCodeAssist HTTP/1.1\r\nHost: {host}\r\nContent-Type: application/json\r\nContent-Length: 2\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n{{}}")
                     .map_err(dns_probe_io_error)?;
@@ -808,8 +812,12 @@ pub(crate) fn probe_dns_endpoint(host: &str, ip: Ipv4Addr, pin: u32) -> crate::d
 fn dns_probe_io_error(error: io::Error) -> String {
     // A certificate's SANs can identify a private upstream. Log the validation
     // failure without copying those names into a report or a public log.
-    if matches!(error.get_ref().and_then(|e| e.downcast_ref::<rustls::Error>()),
-        Some(rustls::Error::InvalidCertificate(_))) {
+    if matches!(
+        error
+            .get_ref()
+            .and_then(|e| e.downcast_ref::<rustls::Error>()),
+        Some(rustls::Error::InvalidCertificate(_))
+    ) {
         "TLS certificate validation failed for the requested Google host".into()
     } else {
         error.to_string()
@@ -821,57 +829,92 @@ fn dns_probe_io_error(error: io::Error) -> String {
 fn read_dns_probe(reader: &mut impl Read) -> Result<Vec<u8>, String> {
     let mut raw = Vec::new();
     loop {
-        if raw.len() >= 16 * 1024 { return Err("DNS probe response is too large".into()); }
+        if raw.len() >= 16 * 1024 {
+            return Err("DNS probe response is too large".into());
+        }
         let mut buf = [0; 1024];
         let n = reader.read(&mut buf).map_err(dns_probe_io_error)?;
         raw.extend_from_slice(&buf[..n]);
         if let Some(end) = raw.windows(4).position(|w| w == b"\r\n\r\n") {
             let head = String::from_utf8_lossy(&raw[..end]).to_ascii_lowercase();
             let body = &raw[end + 4..];
-            if head.lines().any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked")) {
+            if head
+                .lines()
+                .any(|l| l.starts_with("transfer-encoding:") && l.contains("chunked"))
+            {
                 if let Some(decoded) = dns_probe_chunks(body)? {
                     let mut response = raw[..end + 4].to_vec();
                     response.extend(decoded);
                     return Ok(response);
                 }
-            } else if let Some(length) = head.lines().find_map(|l| l.strip_prefix("content-length:")) {
-                let length: usize = length.trim().parse().map_err(|_| "invalid probe Content-Length")?;
-                if length > 16 * 1024 { return Err("DNS probe body is too large".into()); }
-                if body.len() >= length { return Ok(raw[..end + 4 + length].to_vec()); }
+            } else if let Some(length) =
+                head.lines().find_map(|l| l.strip_prefix("content-length:"))
+            {
+                let length: usize = length
+                    .trim()
+                    .parse()
+                    .map_err(|_| "invalid probe Content-Length")?;
+                if length > 16 * 1024 {
+                    return Err("DNS probe body is too large".into());
+                }
+                if body.len() >= length {
+                    return Ok(raw[..end + 4 + length].to_vec());
+                }
             } else if n == 0 {
                 return Ok(raw);
             }
         }
-        if n == 0 { return Err("truncated DNS probe response".into()); }
+        if n == 0 {
+            return Err("truncated DNS probe response".into());
+        }
     }
 }
 
 fn dns_probe_chunks(mut raw: &[u8]) -> Result<Option<Vec<u8>>, String> {
     let mut out = Vec::new();
     loop {
-        let Some(end) = raw.windows(2).position(|w| w == b"\r\n") else { return Ok(None); };
+        let Some(end) = raw.windows(2).position(|w| w == b"\r\n") else {
+            return Ok(None);
+        };
         let line = std::str::from_utf8(&raw[..end]).map_err(|_| "invalid probe chunk")?;
         let size = usize::from_str_radix(line.split(';').next().unwrap_or("").trim(), 16)
             .map_err(|_| "invalid probe chunk size")?;
         raw = &raw[end + 2..];
         if size == 0 {
-            return Ok((raw.starts_with(b"\r\n") || raw.windows(4).any(|w| w == b"\r\n\r\n")).then_some(out));
+            return Ok(
+                (raw.starts_with(b"\r\n") || raw.windows(4).any(|w| w == b"\r\n\r\n"))
+                    .then_some(out),
+            );
         }
-        let end = size.checked_add(2).filter(|n| *n <= 16 * 1024).ok_or("probe chunk too large")?;
-        if raw.len() < end { return Ok(None); }
-        if &raw[size..end] != b"\r\n" { return Err("invalid probe chunk boundary".into()); }
+        let end = size
+            .checked_add(2)
+            .filter(|n| *n <= 16 * 1024)
+            .ok_or("probe chunk too large")?;
+        if raw.len() < end {
+            return Ok(None);
+        }
+        if &raw[size..end] != b"\r\n" {
+            return Err("invalid probe chunk boundary".into());
+        }
         out.extend_from_slice(&raw[..size]);
         raw = &raw[end..];
     }
 }
 
-fn classify_dns_probe(response: &[u8], latency: Duration) -> Result<crate::dns_route::Probe, String> {
+fn classify_dns_probe(
+    response: &[u8],
+    latency: Duration,
+) -> Result<crate::dns_route::Probe, String> {
     let text = String::from_utf8_lossy(response).to_ascii_lowercase();
-    let status = text.lines().next().and_then(|line| {
-        let mut parts = line.split_whitespace();
-        parts.next().filter(|v| v.starts_with("http/"))?;
-        parts.next()?.parse::<u16>().ok()
-    }).ok_or("Response does not look like HTTP")?;
+    let status = text
+        .lines()
+        .next()
+        .and_then(|line| {
+            let mut parts = line.split_whitespace();
+            parts.next().filter(|v| v.starts_with("http/"))?;
+            parts.next()?.parse::<u16>().ok()
+        })
+        .ok_or("Response does not look like HTTP")?;
     if text.contains("user location is not supported") {
         return Ok(crate::dns_route::Probe::Refused);
     }
@@ -891,25 +934,36 @@ mod dns_probe_tests {
         impl Read for Reply {
             fn read(&mut self, buf: &mut [u8]) -> io::Result<usize> {
                 let reply = b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 2\r\n\r\n{}";
-                if buf.len() < reply.len() { panic!("fixture buffer too small"); }
+                if buf.len() < reply.len() {
+                    panic!("fixture buffer too small");
+                }
                 buf[..reply.len()].copy_from_slice(reply);
                 Ok(reply.len())
             }
         }
         let response = read_dns_probe(&mut Reply).unwrap();
-        assert!(matches!(classify_dns_probe(&response, Duration::ZERO), Ok(crate::dns_route::Probe::Reachable(_))));
+        assert!(matches!(
+            classify_dns_probe(&response, Duration::ZERO),
+            Ok(crate::dns_route::Probe::Reachable(_))
+        ));
     }
 
     #[test]
     fn a_chunked_region_refusal_is_not_a_reachable_proxy() {
         let raw = b"HTTP/1.1 400 Bad Request\r\nTransfer-Encoding: chunked\r\n\r\nc\r\nUser locatio\r\n12\r\nn is not supported\r\n0\r\n\r\n";
         let response = read_dns_probe(&mut &raw[..]).unwrap();
-        assert!(matches!(classify_dns_probe(&response, Duration::ZERO), Ok(crate::dns_route::Probe::Refused)));
+        assert!(matches!(
+            classify_dns_probe(&response, Duration::ZERO),
+            Ok(crate::dns_route::Probe::Refused)
+        ));
     }
 
     #[test]
     fn truncated_or_failing_http_is_not_accepted() {
-        assert!(read_dns_probe(&mut &b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 8\r\n\r\n{}"[..]).is_err());
+        assert!(read_dns_probe(
+            &mut &b"HTTP/1.1 401 Unauthorized\r\nContent-Length: 8\r\n\r\n{}"[..]
+        )
+        .is_err());
         assert!(read_dns_probe(&mut &b"HTTP/1.1 400 Bad Request\r\nTransfer-Encoding: chunked\r\n\r\nffffffffff\r\n"[..]).is_err());
         assert!(classify_dns_probe(b"HTTP/1.1 503 Unavailable\r\n\r\n", Duration::ZERO).is_err());
     }
@@ -1699,7 +1753,9 @@ pub(crate) fn is_desktop_proxy_client(image: &std::path::Path) -> bool {
     let name = name.to_ascii_lowercase();
     name.starts_with("language_server")
         && name.ends_with(".exe")
-        && parent.file_name().is_some_and(|name| name.eq_ignore_ascii_case("bin"))
+        && parent
+            .file_name()
+            .is_some_and(|name| name.eq_ignore_ascii_case("bin"))
         && parent
             .parent()
             .and_then(std::path::Path::file_name)

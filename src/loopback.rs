@@ -189,9 +189,7 @@ fn hop(client: TcpStream, host: &'static str) {
     match up {
         Ok(up) => crate::proxy::splice(client, up),
         Err(why) => {
-            crate::dns_forwarder::log_proxy(&format!(
-                "loopback {host}: connection reset ({why})"
-            ));
+            crate::dns_forwarder::log_proxy(&format!("loopback {host}: connection reset ({why})"));
         }
     }
 }

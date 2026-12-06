@@ -65,7 +65,10 @@ pub fn build(status: Option<&Status>, view: &View) -> String {
             );
         }
         None => {
-            let _ = writeln!(out, "No model responses were found in the logs in the last 12 hours.");
+            let _ = writeln!(
+                out,
+                "No model responses were found in the logs in the last 12 hours."
+            );
         }
     }
     match view.refused_long {
@@ -78,7 +81,10 @@ pub fn build(status: Option<&Status>, view: &View) -> String {
             );
         }
         None => {
-            let _ = writeln!(out, "No error 400 entries were found in the logs in the last 12 hours.");
+            let _ = writeln!(
+                out,
+                "No error 400 entries were found in the logs in the last 12 hours."
+            );
         }
     }
     if let Some(o) = &view.overloaded {
@@ -211,11 +217,7 @@ fn status_part(out: &mut String, s: &Status) {
         } else {
             "NOT running"
         },
-        if s.relay_outdated {
-            ", outdated"
-        } else {
-            ""
-        },
+        if s.relay_outdated { ", outdated" } else { "" },
         if s.rules { "present" } else { "none" }
     );
     if let Some(vpn) = s.vpn {
@@ -240,7 +242,11 @@ fn relay_part(out: &mut String, r: &Report) {
         if r.loopback { "yes" } else { "no" }
     );
     for b in &r.blockers {
-        let _ = writeln!(out, "Blocking the bypass: {}", super::status::blocker_line(b));
+        let _ = writeln!(
+            out,
+            "Blocking the bypass: {}",
+            super::status::blocker_line(b)
+        );
     }
     if crate::proxy::port() != crate::proxy::DEFAULT_PORT {
         let _ = writeln!(
@@ -313,11 +319,7 @@ fn relay_part(out: &mut String, r: &Report) {
             crate::gate::now_unix().saturating_sub(e.at),
             e.count,
             non_empty(&e.route),
-            if e.bypassed {
-                " (bypassed)"
-            } else {
-                ""
-            }
+            if e.bypassed { " (bypassed)" } else { "" }
         );
         if !e.acted.is_empty() {
             let _ = writeln!(out, "Action taken: {}", e.acted);
@@ -331,7 +333,9 @@ fn relay_part(out: &mut String, r: &Report) {
         // contradiction to the person pasting it.
         parts.push(match (row.usable, row.bench_left) {
             (false, _) => "not currently in use".to_string(),
-            (true, Some(b)) => format!("deferred for {} more minutes, but still queued", b / 60 + 1),
+            (true, Some(b)) => {
+                format!("deferred for {} more minutes, but still queued", b / 60 + 1)
+            }
             (true, None) => "available".to_string(),
         });
         if let Some(ms) = row.latency_ms {
@@ -351,7 +355,10 @@ fn relay_part(out: &mut String, r: &Report) {
         // of ten and for one that answers once in fifty, and three field
         // reports (2026-09-21) turned on telling those apart.
         if row.answers > 0 || row.refusals > 0 {
-            parts.push(format!("responses {}, refusals {}", row.answers, row.refusals));
+            parts.push(format!(
+                "responses {}, refusals {}",
+                row.answers, row.refusals
+            ));
         }
         if let Some(b) = row.bench_left.filter(|_| !row.usable) {
             parts.push(format!("deferred for {} more minutes", b / 60 + 1));
@@ -397,9 +404,10 @@ fn mask_addresses(line: &str, configured: Option<&str>) -> String {
         .join(" ");
     // `Custom proxy host:port: why` from before the credential form existed: an
     // address token is the one that still has a colon inside it (`host:port`).
-    let address_label = out.find(LABEL).map(|at| (at, LABEL)).or_else(|| {
-        out.find(LEGACY_LABEL).map(|at| (at, LEGACY_LABEL))
-    });
+    let address_label = out
+        .find(LABEL)
+        .map(|at| (at, LABEL))
+        .or_else(|| out.find(LEGACY_LABEL).map(|at| (at, LEGACY_LABEL)));
     if let Some((at, label)) = address_label {
         let rest = &out[at + label.len()..];
         let token = rest.split(' ').next().unwrap_or("");
@@ -552,9 +560,7 @@ mod tests {
             "\u{0432}\u{044b}\u{0445}\u{043e}\u{0434}\u{0438} ",
             "\u{0447}\u{0435}\u{0440}\u{0435}\u{0437} ",
         );
-        let exit_line = format!(
-            "{prefix}built-in exit #1 {legacy_exit}203.0.113.9 (RU)"
-        );
+        let exit_line = format!("{prefix}built-in exit #1 {legacy_exit}203.0.113.9 (RU)");
         assert_eq!(
             mask(&exit_line, None),
             format!("{prefix}built-in exit #1 {legacy_exit}<address> (RU)")

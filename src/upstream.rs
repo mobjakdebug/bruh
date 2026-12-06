@@ -187,8 +187,14 @@ impl Route {
                 self.health.revive("probe succeeded");
             }
             Err(why) => {
-                crate::dns_forwarder::log_proxy(&format!("{} is not responding: {}", self.label, why));
-                if self.kind != crate::routes::Kind::Exits && crate::routes::is_streaming(self.kind) { return; }
+                crate::dns_forwarder::log_proxy(&format!(
+                    "{} is not responding: {}",
+                    self.label, why
+                ));
+                if self.kind != crate::routes::Kind::Exits && crate::routes::is_streaming(self.kind)
+                {
+                    return;
+                }
                 if self.kind != crate::routes::Kind::Exits {
                     crate::routes::probe_failed(self.kind);
                 }
@@ -254,7 +260,10 @@ pub fn parse(input: &str) -> Result<Upstream, String> {
     let (auth, hostport) = match rest.rsplit_once('@') {
         Some((a, hp)) => {
             if !a.contains(':') {
-                return Err("Username without a password — expected username:password@host:port".to_string());
+                return Err(
+                    "Username without a password — expected username:password@host:port"
+                        .to_string(),
+                );
             }
             (Some(a.to_string()), hp)
         }
@@ -268,7 +277,9 @@ pub fn parse(input: &str) -> Result<Upstream, String> {
     if host.is_empty() {
         return Err("Host is missing".to_string());
     }
-    let port: u16 = port.parse().map_err(|_| "Port must be a number from 1 to 65535".to_string())?;
+    let port: u16 = port
+        .parse()
+        .map_err(|_| "Port must be a number from 1 to 65535".to_string())?;
     if port == 0 {
         return Err("Port cannot be 0".to_string());
     }
@@ -441,7 +452,10 @@ pub fn open(up: &Upstream, host: &str, port: u16, budget: Duration) -> Result<Tc
                     std::io::ErrorKind::WouldBlock | std::io::ErrorKind::TimedOut
                 ) =>
             {
-                return Err("Connection was accepted, but the proxy did not respond to the request in time".to_string())
+                return Err(
+                    "Connection was accepted, but the proxy did not respond to the request in time"
+                        .to_string(),
+                )
             }
             Err(e) => return Err(format!("No response: {}", e)),
         }

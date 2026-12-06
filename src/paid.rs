@@ -191,8 +191,7 @@ impl Device {
     }
 
     pub fn load() -> Result<Self, String> {
-        let data =
-            fs::read(Self::path()).map_err(|err| format!("Device code not found: {err}"))?;
+        let data = fs::read(Self::path()).map_err(|err| format!("Device code not found: {err}"))?;
         let device: Self = serde_json::from_slice(&data).map_err(|err| err.to_string())?;
         if device.code.len() != 12
             || !device
@@ -265,7 +264,9 @@ impl Device {
         .into_bytes();
         request.extend(body);
         let mut reply = request_gateway(&request, API_REPLY_TIMEOUT)?;
-        let length = reply.length.ok_or("The gateway did not provide a response size")?;
+        let length = reply
+            .length
+            .ok_or("The gateway did not provide a response size")?;
         if length > 8192 {
             return Err("Gateway response is too large".into());
         }
@@ -316,7 +317,8 @@ impl Device {
 
         let server_name = rustls::pki_types::ServerName::try_from(STOREFRONT_CONNECT_HOST)
             .map_err(|err| err.to_string())?;
-        let conn = ClientConnection::new(tls_config(), server_name).map_err(|err| err.to_string())?;
+        let conn =
+            ClientConnection::new(tls_config(), server_name).map_err(|err| err.to_string())?;
         let mut tls = rustls::StreamOwned::new(conn, stream);
 
         let body = serde_json::to_vec(&serde_json::json!({
@@ -840,7 +842,11 @@ fn parse_routes_json(bytes: &[u8]) -> Option<(Vec<String>, Duration)> {
         {
             continue;
         }
-        if item.get("healthy").and_then(|v| v.as_bool()).unwrap_or(false) {
+        if item
+            .get("healthy")
+            .and_then(|v| v.as_bool())
+            .unwrap_or(false)
+        {
             healthy.push(host.to_string());
         } else {
             degraded.push(host.to_string());
@@ -1008,9 +1014,7 @@ fn current_route_plan() -> Vec<RouteHop> {
         return build_route_plan(None, false, false, &[]);
     };
     let now = Instant::now();
-    let recheck_direct = state
-        .direct_recheck_at
-        .map_or(false, |at| now >= at);
+    let recheck_direct = state.direct_recheck_at.map_or(false, |at| now >= at);
     build_route_plan(
         state.pinned.as_deref(),
         state.pinned_via_relay,
@@ -1048,7 +1052,10 @@ fn first_reachable_hops<T>(
             Err(error) => errors.push(format!("{} — {error}", hop.label())),
         }
     }
-    Err(format!("Could not connect to the PAID server: {}", errors.join(", ")))
+    Err(format!(
+        "Could not connect to the PAID server: {}",
+        errors.join(", ")
+    ))
 }
 
 fn request_gateway(request: &[u8], reply_timeout: Duration) -> Result<Reply, String> {
@@ -1124,7 +1131,14 @@ fn request_at(
     };
     #[cfg(not(windows))]
     let socket = TcpStream::connect_timeout(&addr, CONNECT_TIMEOUT)?;
-    request_on_socket(socket, route_label, tls_sni, request, tls_config(), reply_timeout)
+    request_on_socket(
+        socket,
+        route_label,
+        tls_sni,
+        request,
+        tls_config(),
+        reply_timeout,
+    )
 }
 
 #[cfg(test)]
@@ -1168,7 +1182,10 @@ fn request_on_socket(
     let mut byte = [0];
     while !header.ends_with(b"\r\n\r\n") && header.len() < 8192 {
         stream.read_exact(&mut byte).map_err(|err| {
-            io::Error::new(err.kind(), format!("Waiting for a response from the PAID gateway: {err}"))
+            io::Error::new(
+                err.kind(),
+                format!("Waiting for a response from the PAID gateway: {err}"),
+            )
         })?;
         header.push(byte[0]);
     }
@@ -1245,7 +1262,12 @@ pub(crate) fn classify_gateway_refusal(
         .unwrap_or_else(|| format!("http_{status}"));
     let summary = if status == 503 || reason.starts_with("store_") {
         "Storefront license check failed (503)".to_string()
-    } else if status == 403 && matches!(reason.as_str(), "destination_forbidden" | "non_public_destination") {
+    } else if status == 403
+        && matches!(
+            reason.as_str(),
+            "destination_forbidden" | "non_public_destination"
+        )
+    {
         "Host is blocked by PAID server policy (403)".to_string()
     } else if status == 403 && reason == "device_limit" {
         LicenseReason::DeviceLimit
@@ -1425,18 +1447,19 @@ fn serve_with_reply_impl(
     reply.socket.set_read_timeout(None).ok();
     reply.socket.set_write_timeout(None).ok();
     let mut verify_at = Instant::now();
-    let outcome = crate::group::tls_pump_report(client, reply.tls, reply.socket, Vec::new(), || {
-        let now = Instant::now();
-        if now < verify_at {
-            return true;
-        }
-        verify_at = now + Duration::from_millis(250);
-        if cfg!(test) {
-            true
-        } else {
-            app.map_or_else(enabled, is_app_active)
-        }
-    });
+    let outcome =
+        crate::group::tls_pump_report(client, reply.tls, reply.socket, Vec::new(), || {
+            let now = Instant::now();
+            if now < verify_at {
+                return true;
+            }
+            verify_at = now + Duration::from_millis(250);
+            if cfg!(test) {
+                true
+            } else {
+                app.map_or_else(enabled, is_app_active)
+            }
+        });
     let why_code = match outcome.why {
         crate::group::PumpEnd::Client => "client_eof",
         crate::group::PumpEnd::Upstream => "upstream_eof",
@@ -1550,7 +1573,12 @@ mod tests {
         let plan = build_route_plan(None, false, false, &[]);
         let mut seen = Vec::new();
         let found = first_reachable_hops(&plan, |hop| {
-            seen.push((hop.connect_host.clone(), hop.tls_sni.clone(), hop.port, hop.via_relay));
+            seen.push((
+                hop.connect_host.clone(),
+                hop.tls_sni.clone(),
+                hop.port,
+                hop.via_relay,
+            ));
             if hop.via_relay && hop.tls_sni == DEFAULT_NODES[4] && hop.port == 8443 {
                 Ok(204)
             } else {
@@ -1561,7 +1589,9 @@ mod tests {
         // All 10 direct hops (5 EU nodes x 2 ports) come strictly before the 10 relay hops.
         assert_eq!(seen.len(), 20);
         assert!(seen[..10].iter().all(|(_, _, _, relay)| !relay));
-        assert!(seen[10..].iter().all(|(conn, _, _, relay)| *relay && conn == RELAY));
+        assert!(seen[10..]
+            .iter()
+            .all(|(conn, _, _, relay)| *relay && conn == RELAY));
     }
 
     #[test]
@@ -1589,7 +1619,12 @@ mod tests {
         assert_eq!(
             plan_direct[0..2]
                 .iter()
-                .map(|h| (h.connect_host.as_str(), h.tls_sni.as_str(), h.port, h.via_relay))
+                .map(|h| (
+                    h.connect_host.as_str(),
+                    h.tls_sni.as_str(),
+                    h.port,
+                    h.via_relay
+                ))
                 .collect::<Vec<_>>(),
             vec![
                 ("eu3-aiu.nova-app.eu", "eu3-aiu.nova-app.eu", 443, false),
@@ -1648,10 +1683,8 @@ mod tests {
 
     #[test]
     fn pinned_route_round_trips_and_validates_host() {
-        let dir = std::env::temp_dir().join(format!(
-            "ag-unlocker-paid-route-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("ag-unlocker-paid-route-{}", std::process::id()));
         let path = dir.join("paid-route.json");
         save_pinned_route_to(&path, "eu3-aiu.nova-app.eu").unwrap();
         assert_eq!(
@@ -1679,7 +1712,10 @@ mod tests {
 
     #[test]
     fn marker_v2_round_trips_and_parses_legacy_v1() {
-        assert_eq!(parse_marker("ide-bootstrap-v1\n"), vec![PaidApp::AntigravityIde]);
+        assert_eq!(
+            parse_marker("ide-bootstrap-v1\n"),
+            vec![PaidApp::AntigravityIde]
+        );
         let encoded = format_marker(&[
             PaidApp::AntigravityIde,
             PaidApp::ClaudeCode,
@@ -1722,10 +1758,8 @@ mod tests {
 
     #[test]
     fn license_cache_round_trips_and_checks_device_code() {
-        let dir = std::env::temp_dir().join(format!(
-            "ag-unlocker-paid-cache-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("ag-unlocker-paid-cache-{}", std::process::id()));
         let path = dir.join("paid-license-cache.json");
         let cache = LicenseCache {
             device_code: "7G9KD3KW3N67".into(),
@@ -1771,7 +1805,9 @@ mod tests {
             line_lim.contains("All device slots are in use"),
             "{line_lim}"
         );
-        assert!(fail_lim.summary.contains("increase the device limit in the Storefront at any time"));
+        assert!(fail_lim
+            .summary
+            .contains("increase the device limit in the Storefront at any time"));
 
         let exp = serde_json::json!({"reason": "expired", "conn_id": "exp1"});
         let (line_exp, fail_exp) = classify_gateway_refusal(
@@ -1782,8 +1818,13 @@ mod tests {
             403,
             Some(&exp),
         );
-        assert!(line_exp.contains("Your PAID license has expired"), "{line_exp}");
-        assert!(fail_exp.summary.contains("You can renew it for any number of devices."));
+        assert!(
+            line_exp.contains("Your PAID license has expired"),
+            "{line_exp}"
+        );
+        assert!(fail_exp
+            .summary
+            .contains("You can renew it for any number of devices."));
     }
 
     #[test]
@@ -1804,7 +1845,10 @@ mod tests {
         );
         assert!(line_503.contains("conn=srv503aa"), "{line_503}");
         assert!(line_503.contains("reason=store_timeout"), "{line_503}");
-        assert!(line_503.contains("host=daily-cloudcode-pa.googleapis.com:443"), "{line_503}");
+        assert!(
+            line_503.contains("host=daily-cloudcode-pa.googleapis.com:443"),
+            "{line_503}"
+        );
         assert_eq!(fail_503.stage, "pre_connect_status");
         assert_eq!(fail_503.status, 503);
         assert_eq!(fail_503.reason, "store_timeout");
@@ -1823,7 +1867,10 @@ mod tests {
             403,
             Some(&body_403),
         );
-        assert!(line_403.contains("PAID license rejected by gateway (403)"), "{line_403}");
+        assert!(
+            line_403.contains("PAID license rejected by gateway (403)"),
+            "{line_403}"
+        );
         assert_eq!(fail_403.reason, "license_denied");
 
         let body_502 = serde_json::json!({
@@ -1847,7 +1894,10 @@ mod tests {
         for (reason, expected) in [
             ("max_handlers", "PAID server is overloaded (429)"),
             ("max_tunnels", "PAID server is overloaded (429)"),
-            ("per_device_limit", "PAID server connection limit exceeded (429)"),
+            (
+                "per_device_limit",
+                "PAID server connection limit exceeded (429)",
+            ),
         ] {
             let body_429 = serde_json::json!({
                 "error": "Gateway busy",
@@ -1976,7 +2026,10 @@ mod tests {
         assert!(err.contains("conn=gwref503"), "{err}");
         assert!(err.contains("stage=pre_connect_status"), "{err}");
         assert!(err.contains("reason=store_timeout"), "{err}");
-        assert!(!err.contains(fake_code) && !err.contains(fake_proof), "{err}");
+        assert!(
+            !err.contains(fake_code) && !err.contains(fake_proof),
+            "{err}"
+        );
         let (line1, snap1, is_gate1) = errors1.pop().expect("paid error 1");
         assert!(is_gate1);
         assert!(line1.contains("conn=gwref503"), "{line1}");
@@ -2060,12 +2113,17 @@ mod tests {
         cli2_driver.join().expect("cli2 join");
 
         assert!(
-            infos2.iter().any(|s| s.contains("PAID -> daily-cloudcode-pa.googleapis.com:443 [conn=gwdrop01]")),
+            infos2.iter().any(
+                |s| s.contains("PAID -> daily-cloudcode-pa.googleapis.com:443 [conn=gwdrop01]")
+            ),
             "{infos2:?}"
         );
         let (line2, snap2, is_gate2) = errors2.pop().expect("paid error 2");
         assert!(is_gate2);
-        assert!(line2.contains("PAID disconnect after CONNECT [conn=gwdrop01]"), "{line2}");
+        assert!(
+            line2.contains("PAID disconnect after CONNECT [conn=gwdrop01]"),
+            "{line2}"
+        );
         assert_eq!(snap2.conn_id, "gwdrop01");
         assert_eq!(snap2.host, "daily-cloudcode-pa.googleapis.com:443");
         assert_eq!(snap2.stage, "tunnel");
@@ -2144,7 +2202,10 @@ mod tests {
         .expect("clean tunnel completes");
         gw3_thread.join().expect("gw3 join");
         cli3_driver.join().expect("cli3 join");
-        assert!(errors3.is_empty(), "clean >=512B close must not emit error: {errors3:?}");
+        assert!(
+            errors3.is_empty(),
+            "clean >=512B close must not emit error: {errors3:?}"
+        );
     }
 
     #[test]
@@ -2169,7 +2230,9 @@ mod tests {
                 req_buf.extend_from_slice(&tmp[..n]);
             }
             stream
-                .write_all(b"HTTP/1.1 200 Connection Established\r\nX-AIU-Conn-Id: clirst01\r\n\r\n")
+                .write_all(
+                    b"HTTP/1.1 200 Connection Established\r\nX-AIU-Conn-Id: clirst01\r\n\r\n",
+                )
                 .expect("write 200");
             stream.flush().expect("flush 200");
             let _ = stream.read(&mut tmp);
@@ -2220,7 +2283,10 @@ mod tests {
         .expect("client close completes cleanly");
         gw_thread.join().expect("gw join");
         cli_driver.join().expect("cli join");
-        assert!(errors.is_empty(), "client reset after data must not emit error: {errors:?}");
+        assert!(
+            errors.is_empty(),
+            "client reset after data must not emit error: {errors:?}"
+        );
     }
 
     #[test]
@@ -2261,7 +2327,10 @@ mod tests {
                     uploaded += n;
                     std::thread::sleep(Duration::from_millis(1));
                 }
-                assert_eq!(uploaded, UPLOAD_BYTES, "server must receive full 256 KiB upload");
+                assert_eq!(
+                    uploaded, UPLOAD_BYTES,
+                    "server must receive full 256 KiB upload"
+                );
                 stream.write_all(&vec![b'Z'; 1024]).expect("write reply");
                 stream.flush().expect("flush reply");
             }
@@ -2286,7 +2355,9 @@ mod tests {
         let cli_driver = std::thread::spawn(move || {
             let mut head = vec![0u8; crate::proxy::RESP_ESTABLISHED.len()];
             cli_far.read_exact(&mut head).expect("read 200");
-            cli_far.write_all(&vec![b'A'; UPLOAD_BYTES]).expect("write 256 KiB");
+            cli_far
+                .write_all(&vec![b'A'; UPLOAD_BYTES])
+                .expect("write 256 KiB");
             cli_far.flush().ok();
             cli_far.shutdown(std::net::Shutdown::Write).ok();
             let mut body = vec![0u8; 1024];
@@ -2309,7 +2380,10 @@ mod tests {
         .expect("256 KiB upload completes");
         gw_thread.join().expect("gw join");
         cli_driver.join().expect("cli join");
-        assert!(errors.is_empty(), "256 KiB upload must not error: {errors:?}");
+        assert!(
+            errors.is_empty(),
+            "256 KiB upload must not error: {errors:?}"
+        );
     }
 
     #[test]

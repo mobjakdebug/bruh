@@ -60,8 +60,8 @@ mod tests {
         // Guards the regeneration step: an asset re-exported at another size
         // would otherwise fail silently, as a window with no icon.
         for dark in [false, true] {
-            let icon = window_icon_for_theme(dark)
-                .expect("the icon asset must match ICON_W x ICON_H");
+            let icon =
+                window_icon_for_theme(dark).expect("the icon asset must match ICON_W x ICON_H");
             assert_eq!(icon.width, ICON_W);
             assert_eq!(icon.height, ICON_H);
             assert_eq!(icon.rgba.len(), (ICON_W * ICON_H * 4) as usize);

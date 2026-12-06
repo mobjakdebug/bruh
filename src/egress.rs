@@ -355,7 +355,11 @@ pub fn vpn_verdict(egress: Option<&Egress>) -> (bool, ClientEgress) {
 /// than by prefix alone, so a route stranded on an adapter the machine no longer
 /// uses goes too; netsh cleans up whatever the cmdlet could not.
 pub fn remove_legacy_routes_checked() -> Result<(), String> {
-    let list = LEGACY_PINNED_PREFIXES.iter().map(|p| format!("'{p}'")).collect::<Vec<_>>().join(",");
+    let list = LEGACY_PINNED_PREFIXES
+        .iter()
+        .map(|p| format!("'{p}'"))
+        .collect::<Vec<_>>()
+        .join(",");
     let script = format!(
         "$ErrorActionPreference='Stop'; \
          foreach ($store in @('ActiveStore','PersistentStore')) {{ \
@@ -364,7 +368,9 @@ pub fn remove_legacy_routes_checked() -> Result<(), String> {
          }}"
     );
     let out = powershell(&script).ok_or("legacy route removal timed out")?;
-    if out.status.success() { Ok(()) } else {
+    if out.status.success() {
+        Ok(())
+    } else {
         Err(String::from_utf8_lossy(&out.stderr).trim().to_string())
     }
 }
@@ -565,11 +571,7 @@ mod tests {
             reading.client,
             reading.relay,
             stand_down,
-            if stand_down {
-                "NOT applied"
-            } else {
-                "applied"
-            }
+            if stand_down { "NOT applied" } else { "applied" }
         );
     }
 

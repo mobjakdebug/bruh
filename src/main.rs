@@ -22,9 +22,8 @@ mod asar;
 mod auth;
 mod background;
 mod canary;
-mod dns;
 mod deactivate;
-mod sidecar;
+mod dns;
 mod dns_client;
 mod dns_forwarder;
 mod dns_route;
@@ -66,6 +65,7 @@ mod proxy;
 mod resolvers;
 mod routes;
 mod settings;
+mod sidecar;
 mod stale_env;
 mod tui;
 #[cfg(not(windows))]
@@ -532,7 +532,11 @@ pub fn process_install(install: &Path) -> Result<InstallOutcome, String> {
         // settings key, and it outlives a reinstall, so taking it back out
         // matters more, not less.
         if let Err(e) = endpoint::remove_cli() {
-            warnings.push(format!("Previous {} was not removed: {}", endpoint::CLI_ENV_VAR, e));
+            warnings.push(format!(
+                "Previous {} was not removed: {}",
+                endpoint::CLI_ENV_VAR,
+                e
+            ));
         }
         return Ok(InstallOutcome {
             label: install_label(install),
@@ -674,7 +678,11 @@ fn main() {
             return;
         }
         if mode == "--clear-paid-mode" {
-            std::process::exit(if paid_windows::disable().is_ok() { 0 } else { 1 });
+            std::process::exit(if paid_windows::disable().is_ok() {
+                0
+            } else {
+                1
+            });
         }
         if mode == launch_guard::SHORTCUT_FLAG {
             launch_guard::run_shortcut();

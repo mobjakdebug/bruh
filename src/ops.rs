@@ -330,9 +330,15 @@ pub enum Cmd {
     PatchInstall(PathBuf),
     /// The “Undo patch” hover button of one install row.
     UnpatchInstall(PathBuf),
-    SetOwnProxy { text: String, enable: bool },
+    SetOwnProxy {
+        text: String,
+        enable: bool,
+    },
     SetCustomDns(String),
-    SetGroupKey { text: String, enable: bool },
+    SetGroupKey {
+        text: String,
+        enable: bool,
+    },
     SetProvider(String, bool),
     /// The whole pool in the order the user dragged it into.
     ReorderProviders(Vec<String>),
@@ -606,7 +612,10 @@ fn run_worker(
                 ctx.busy(Some("Patch"));
                 let label = crate::install_label(&p);
                 if !patch_found(&mut ctx, vec![(label, p)]) {
-                    ctx.log(Level::Warn, format!("{}: patch was not written; see above", label));
+                    ctx.log(
+                        Level::Warn,
+                        format!("{}: patch was not written; see above", label),
+                    );
                 }
                 push_status(&mut ctx, Scan::Deep);
                 ctx.busy(None);
@@ -626,7 +635,10 @@ fn run_worker(
                 ctx.busy(Some("Checking proxy"));
                 let enable = enable
                     || ctx.settings.own_proxy_enabled
-                    || ctx.last.as_ref().is_some_and(|status| status.own_proxy.is_on());
+                    || ctx
+                        .last
+                        .as_ref()
+                        .is_some_and(|status| status.own_proxy.is_on());
                 let result = set_own_proxy(&mut ctx, &text, enable);
                 push_status(&mut ctx, Scan::System);
                 proxy_saved(&ctx, Cap::OwnProxy, result);
@@ -656,7 +668,10 @@ fn run_worker(
             Cmd::Deactivate => {
                 ctx.busy(Some("Full deactivation"));
                 if cfg!(windows) && !is_admin() {
-                    ctx.log(Level::Err, "Run AI Unlocker as an administrator to fully deactivate it.");
+                    ctx.log(
+                        Level::Err,
+                        "Run AI Unlocker as an administrator to fully deactivate it.",
+                    );
                     ctx.busy(None);
                     continue;
                 }
@@ -668,7 +683,10 @@ fn run_worker(
                 ctx.settings.group_proxy = false;
                 ctx.settings.own_proxy_enabled = false;
                 if !ctx.settings.save() {
-                    ctx.log(Level::Err, "Could not save the automatic-patching setting; rollback was not started.");
+                    ctx.log(
+                        Level::Err,
+                        "Could not save the automatic-patching setting; rollback was not started.",
+                    );
                     ctx.busy(None);
                     continue;
                 }
@@ -685,7 +703,10 @@ fn run_worker(
                 for error in errors {
                     ctx.log(Level::Err, error);
                 }
-                ctx.log(Level::Warn, "Deactivation did not complete. Resolve the errors and try again.");
+                ctx.log(
+                    Level::Warn,
+                    "Deactivation did not complete. Resolve the errors and try again.",
+                );
                 push_status(&mut ctx, Scan::Deep);
                 ctx.busy(None);
             }
@@ -729,11 +750,7 @@ fn run_worker(
                         format!(
                             "DNS server {} {}",
                             crate::resolvers::display_name(&name),
-                            if on {
-                                "enabled"
-                            } else {
-                                "disabled"
-                            }
+                            if on { "enabled" } else { "disabled" }
                         ),
                     );
                 }
@@ -801,7 +818,10 @@ fn startup_housekeeping(ctx: &mut Ctx) {
         return;
     }
     #[cfg(windows)]
-    if matches!(crate::launch_guard::updater_busy(&crate::watchdog::updater_dirs()), Ok(false)) {
+    if matches!(
+        crate::launch_guard::updater_busy(&crate::watchdog::updater_dirs()),
+        Ok(false)
+    ) {
         if ctx.settings.auto_patch_wanted()
             && background::relay_is_outdated()
             && background::is_watchdog_enabled()
@@ -809,9 +829,15 @@ fn startup_housekeeping(ctx: &mut Ctx) {
             set_watchdog(ctx, true);
         }
         match crate::sidecar::reap_orphans() {
-            Ok(n) if n > 0 => ctx.log(Level::Info, format!("Closed {n} orphaned Antigravity processes")),
-            Ok(_) => {},
-            Err(e) => ctx.log(Level::Warn, format!("Could not clean up background processes: {e}")),
+            Ok(n) if n > 0 => ctx.log(
+                Level::Info,
+                format!("Closed {n} orphaned Antigravity processes"),
+            ),
+            Ok(_) => {}
+            Err(e) => ctx.log(
+                Level::Warn,
+                format!("Could not clean up background processes: {e}"),
+            ),
         }
     }
     let before = dns::is_nrpt_applied();
@@ -834,7 +860,10 @@ fn refresh_installed_services(ctx: &mut Ctx) {
     }
     #[cfg(windows)]
     if !is_admin() {
-        ctx.log(Level::Info, "Restart AI Unlocker as an administrator to update background services.");
+        ctx.log(
+            Level::Info,
+            "Restart AI Unlocker as an administrator to update background services.",
+        );
         return;
     }
     let result = if relay {
@@ -843,7 +872,10 @@ fn refresh_installed_services(ctx: &mut Ctx) {
         background::enable_watchdog()
     };
     if let Err(error) = result {
-        ctx.log(Level::Warn, format!("Could not update the background service: {error}"));
+        ctx.log(
+            Level::Warn,
+            format!("Could not update the background service: {error}"),
+        );
     }
 }
 
@@ -999,10 +1031,7 @@ impl Status {
             // rotation off, so the switch says which it is rather than leaving
             // the user to count down the list.
             State::OffNote(match first_enabled_provider(s) {
-                Some(name) => format!(
-                    "only {} is in use",
-                    crate::resolvers::display_name(name)
-                ),
+                Some(name) => format!("only {} is in use", crate::resolvers::display_name(name)),
                 None => "no servers are enabled".to_string(),
             })
         };
@@ -1239,7 +1268,9 @@ fn dns_state(
         // The rules name the relay first (I5). Rules without it resolve through
         // the fallback providers only, which works but is not what was asked
         // for — and it is exactly what a crashed relay looks like.
-        (true, false) => State::Partial("rules are installed, but the service is not running".into()),
+        (true, false) => {
+            State::Partial("rules are installed, but the service is not running".into())
+        }
         // A service that runs for the sake of a route (own proxy, group, exits)
         // is not a half-installed DNS layer: the DNS switch is off, and drawing
         // it as `Partial` - which reads as on - made it impossible to switch off
@@ -1498,7 +1529,10 @@ fn apply(ctx: &mut Ctx, cap: Cap, on: bool) {
                         ctx.log(Level::Ok, "Custom proxy disabled.");
                         release_route_carrier(ctx);
                     }
-                    Err(error) => ctx.log(Level::Err, format!("Could not disable the custom proxy: {error}")),
+                    Err(error) => ctx.log(
+                        Level::Err,
+                        format!("Could not disable the custom proxy: {error}"),
+                    ),
                 }
             }
         }
@@ -1574,10 +1608,7 @@ fn enable_all(ctx: &mut Ctx) {
         if watchdog_allowed(admin) && !background::is_watchdog_enabled() {
             apply(ctx, Cap::Watchdog, true);
         }
-        ctx.log(
-            Level::Ok,
-            "Done. PAID mode is active for Antigravity.",
-        );
+        ctx.log(Level::Ok, "Done. PAID mode is active for Antigravity.");
         return;
     }
     // Nothing but a line in settings.json, so it needs nobody's permission.
@@ -1634,7 +1665,10 @@ fn repair(ctx: &mut Ctx) {
     // `ensure_running` reinstalls only a copy that differs from this build;
     // a relay that is merely stopped or outdated needs the full `enable`.
     if let Err(e) = background::enable() {
-        ctx.log(Level::Err, format!("Could not start the bypass service: {}", e));
+        ctx.log(
+            Level::Err,
+            format!("Could not start the bypass service: {}", e),
+        );
         return;
     }
     ctx.log(Level::Ok, "The bypass service was reinstalled and started.");
@@ -1644,7 +1678,10 @@ fn repair(ctx: &mut Ctx) {
         if !apps.is_empty() {
             match crate::paid_windows::apply_apps(&apps) {
                 Ok(()) => ctx.log(Level::Ok, "PAID protection applied."),
-                Err(error) => ctx.log(Level::Err, format!("Could not apply PAID protection: {error}")),
+                Err(error) => ctx.log(
+                    Level::Err,
+                    format!("Could not apply PAID protection: {error}"),
+                ),
             }
             if apps.iter().any(|app| app.is_antigravity()) {
                 return;
@@ -1910,7 +1947,10 @@ fn disable_client_patch(ctx: &mut Ctx) {
     let want_relay = ctx.settings.dns;
     background::disable_watchdog();
     if let Err(e) = background::disable() {
-        ctx.log(Level::Warn, format!("Could not stop the DNS service: {}", e));
+        ctx.log(
+            Level::Warn,
+            format!("Could not stop the DNS service: {}", e),
+        );
     }
 
     patch_binary::kill_affected_processes();
@@ -1939,7 +1979,10 @@ fn disable_client_patch(ctx: &mut Ctx) {
         let done = if patched_here && crate::elevate::needs_root(inst) {
             ctx.log(
                 Level::Info,
-                format!("{} — installation is owned by root; requesting a password", where_),
+                format!(
+                    "{} — installation is owned by root; requesting a password",
+                    where_
+                ),
             );
             match crate::elevate::unpatch_as_root(inst) {
                 Ok(d) => d,
@@ -1959,7 +2002,10 @@ fn disable_client_patch(ctx: &mut Ctx) {
         }
         let reverted = done.files;
         if let Err(e) = endpoint::remove_ide(inst) {
-            ctx.log(Level::Warn, format!("Endpoint override was not removed: {}", e));
+            ctx.log(
+                Level::Warn,
+                format!("Endpoint override was not removed: {}", e),
+            );
         }
         ctx.log(
             Level::Ok,
@@ -1967,7 +2013,10 @@ fn disable_client_patch(ctx: &mut Ctx) {
         );
     }
     if let Err(e) = endpoint::remove_cli() {
-        ctx.log(Level::Warn, format!("Could not remove the CLI environment variable: {}", e));
+        ctx.log(
+            Level::Warn,
+            format!("Could not remove the CLI environment variable: {}", e),
+        );
     }
 
     // The proxy variable is only read by a patched binary, so an unpatched
@@ -1997,7 +2046,10 @@ fn unpatch_single_install(ctx: &mut Ctx, inst: &Path) {
     let want_relay = ctx.settings.dns;
     background::disable_watchdog();
     if let Err(e) = background::disable() {
-        ctx.log(Level::Warn, format!("Could not stop the DNS service: {}", e));
+        ctx.log(
+            Level::Warn,
+            format!("Could not stop the DNS service: {}", e),
+        );
     }
 
     patch_binary::kill_affected_processes();
@@ -2009,7 +2061,10 @@ fn unpatch_single_install(ctx: &mut Ctx, inst: &Path) {
     let done = if patched_here && crate::elevate::needs_root(inst) {
         ctx.log(
             Level::Info,
-            format!("{} — installation is owned by root; requesting a password", where_),
+            format!(
+                "{} — installation is owned by root; requesting a password",
+                where_
+            ),
         );
         match crate::elevate::unpatch_as_root(inst) {
             Ok(d) => d,
@@ -2017,7 +2072,10 @@ fn unpatch_single_install(ctx: &mut Ctx, inst: &Path) {
                 ctx.log(Level::Err, format!("{} — {}", where_, e));
                 if want_relay {
                     if let Err(err) = background::ensure_running() {
-                        ctx.log(Level::Warn, format!("Could not restart the DNS service: {}", err));
+                        ctx.log(
+                            Level::Warn,
+                            format!("Could not restart the DNS service: {}", err),
+                        );
                     }
                 }
                 return;
@@ -2033,7 +2091,10 @@ fn unpatch_single_install(ctx: &mut Ctx, inst: &Path) {
         ctx.log(Level::Warn, format!("{} — {}", where_, w));
     }
     if let Err(e) = endpoint::remove_ide(inst) {
-        ctx.log(Level::Warn, format!("Endpoint override was not removed: {}", e));
+        ctx.log(
+            Level::Warn,
+            format!("Endpoint override was not removed: {}", e),
+        );
     }
     ctx.log(
         Level::Ok,
@@ -2081,7 +2142,10 @@ fn enable_dns(ctx: &mut Ctx) {
     // I5: the rules name the relay as their first nameserver, so it has to be
     // answering before they are written.
     if let Err(e) = background::ensure_running() {
-        ctx.log(Level::Err, format!("Could not start the DNS service: {}", e));
+        ctx.log(
+            Level::Err,
+            format!("Could not start the DNS service: {}", e),
+        );
         return;
     }
     ctx.log(Level::Ok, "Local DNS service started.");
@@ -2300,7 +2364,10 @@ fn ensure_route_carrier(ctx: &mut Ctx) {
         return;
     }
     if let Err(e) = background::ensure_running() {
-        ctx.log(Level::Err, format!("Could not start the bypass service: {}", e));
+        ctx.log(
+            Level::Err,
+            format!("Could not start the bypass service: {}", e),
+        );
         return;
     }
     // Wanted, whatever `enable_local_proxy` manages below: the relay writes the
@@ -2397,7 +2464,10 @@ fn enable_local_proxy(ctx: &mut Ctx) {
         Ok(true) => ctx.log(Level::Ok, "Previous system-wide HTTPS_PROXY removed."),
         Ok(false) => {}
         Err(e) => {
-            ctx.log(Level::Err, format!("Could not remove the previous HTTPS_PROXY: {}", e));
+            ctx.log(
+                Level::Err,
+                format!("Could not remove the previous HTTPS_PROXY: {}", e),
+            );
             return;
         }
     }
@@ -2544,7 +2614,8 @@ fn set_own_proxy(ctx: &mut Ctx, text: &str, enable: bool) -> Result<(), String> 
     settings.own_proxy = text.to_string();
     settings.own_proxy_enabled = enable && !text.is_empty();
     if text.is_empty() {
-        upstream::try_clear().map_err(|error| format!("Could not remove the custom proxy: {error}"))?;
+        upstream::try_clear()
+            .map_err(|error| format!("Could not remove the custom proxy: {error}"))?;
         ctx.settings = settings;
         if !ctx.settings.save() {
             return Err("The custom proxy was disabled, but its address could not be removed from Settings.".into());
@@ -2554,7 +2625,8 @@ fn set_own_proxy(ctx: &mut Ctx, text: &str, enable: bool) -> Result<(), String> 
         return Ok(());
     }
 
-    let up = upstream::parse(text).map_err(|error| format!("Could not parse the address: {error}"))?;
+    let up =
+        upstream::parse(text).map_err(|error| format!("Could not parse the address: {error}"))?;
     if !enable {
         if !settings.save() {
             return Err("Could not save the custom proxy address.".into());
@@ -2683,9 +2755,16 @@ mod tests {
         // Turning the head off must move the choice down the list, not leave it
         // pointing at a provider that is switched off.
         s.set_provider_enabled(names[0], false);
-        assert_eq!(first_enabled_provider(&s), None, "an empty custom slot cannot answer");
+        assert_eq!(
+            first_enabled_provider(&s),
+            None,
+            "an empty custom slot cannot answer"
+        );
         s.custom_dns = "192.0.2.53".into();
-        assert_eq!(first_enabled_provider(&s), Some(crate::resolvers::CUSTOM_NAME));
+        assert_eq!(
+            first_enabled_provider(&s),
+            Some(crate::resolvers::CUSTOM_NAME)
+        );
 
         for n in &names {
             s.set_provider_enabled(n, false);

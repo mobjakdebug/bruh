@@ -31,7 +31,10 @@ pub enum KeyError {
 impl fmt::Display for KeyError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
-            KeyError::NotAKey => write!(f, "This is not an access key — copy the bot response in full"),
+            KeyError::NotAKey => write!(
+                f,
+                "This is not an access key — copy the bot response in full"
+            ),
             KeyError::Damaged => write!(f, "The key is corrupted"),
             KeyError::OtherPc => write!(
                 f,
@@ -169,6 +172,10 @@ pub fn looks_like_key(text: &str) -> Option<String> {
 }
 
 pub fn parse_key(text: &str) -> Result<GroupKey, KeyError> {
+    if looks_like_key(text).is_none() {
+        return Err(KeyError::NotAKey);
+    }
+
     use aes_gcm::aead::Aead;
     use aes_gcm::{Aes256Gcm, Key, KeyInit, Nonce as AesNonce};
     let plain_group = Aes256Gcm::new(Key::<Aes256Gcm>::from_slice(&GROUP_KEY))

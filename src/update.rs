@@ -89,12 +89,22 @@ impl ReleaseInfo {
 }
 
 fn version_parts(version: &str) -> Option<[u64; 4]> {
-    let clean = version.trim().strip_prefix(['v', 'V']).unwrap_or(version.trim());
-    let (base, build) = clean.split_once('_').map_or((clean, None), |(base, build)| (base, Some(build)));
+    let clean = version
+        .trim()
+        .strip_prefix(['v', 'V'])
+        .unwrap_or(version.trim());
+    let (base, build) = clean
+        .split_once('_')
+        .map_or((clean, None), |(base, build)| (base, Some(build)));
     let mut parts = base.split('.');
     let mut numbers = [0; 4];
-    let number = |value: &str| value.bytes().all(|b| b.is_ascii_digit())
-        .then(|| value.parse::<u64>().ok()).flatten();
+    let number = |value: &str| {
+        value
+            .bytes()
+            .all(|b| b.is_ascii_digit())
+            .then(|| value.parse::<u64>().ok())
+            .flatten()
+    };
     for field in &mut numbers[..3] {
         *field = number(parts.next()?)?;
     }
@@ -131,7 +141,10 @@ pub fn asset_versions(release: &ReleaseInfo) -> Vec<String> {
     }
 }
 
-pub fn verified_asset<'a>(release: &'a ReleaseInfo, name: &str) -> Option<(&'a ReleaseAsset, &'a str)> {
+pub fn verified_asset<'a>(
+    release: &'a ReleaseInfo,
+    name: &str,
+) -> Option<(&'a ReleaseAsset, &'a str)> {
     let releases = RELEASES_LATEST_URL.strip_suffix("/latest")?;
     let expected = format!("{releases}/download/{}/{name}", release.tag_name);
     let asset = release.assets.iter().find(|asset| {
@@ -338,7 +351,10 @@ pub fn spawn_watch(tx: std::sync::mpsc::Sender<Option<ReleaseInfo>>, wake: Box<d
         .spawn(move || loop {
             match fetch_latest_release() {
                 Ok(release) => {
-                    if tx.send(release.is_newer_than_current().then_some(release)).is_err() {
+                    if tx
+                        .send(release.is_newer_than_current().then_some(release))
+                        .is_err()
+                    {
                         return;
                     }
                     wake();

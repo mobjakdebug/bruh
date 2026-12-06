@@ -218,11 +218,13 @@ impl Facts {
                 })
         });
         let paid_antigravity = crate::paid::antigravity_enabled();
-        let paid_error = relay.and_then(|r| r.last_paid_error.as_ref()).and_then(|err| {
-            let now = crate::gate::now_unix();
-            let err_ago = Duration::from_secs(now.saturating_sub(err.at));
-            (err_ago <= crate::gate::RECENT).then(|| (err_ago, err.clone()))
-        });
+        let paid_error = relay
+            .and_then(|r| r.last_paid_error.as_ref())
+            .and_then(|err| {
+                let now = crate::gate::now_unix();
+                let err_ago = Duration::from_secs(now.saturating_sub(err.at));
+                (err_ago <= crate::gate::RECENT).then(|| (err_ago, err.clone()))
+            });
         let route = answer.and_then(|ago| {
             let answer_at = crate::gate::now_unix().saturating_sub(ago.as_secs());
             let proof = relay?.last_ok.as_ref()?;
@@ -241,7 +243,10 @@ impl Facts {
                 && (relay.is_some_and(|r| r.vpn_traffic)
                     || matches!(
                         s.relay_egress,
-                        Some(crate::egress::ClientEgress::Tunnel | crate::egress::ClientEgress::Mixed)
+                        Some(
+                            crate::egress::ClientEgress::Tunnel
+                                | crate::egress::ClientEgress::Mixed
+                        )
                     )),
             relay_outdated: s.relay_outdated,
             // Rules are only owed while the DNS switch is on: a route running alone
@@ -463,6 +468,15 @@ pub fn blocker_line(b: &crate::gate::Blocker) -> String {
     format!("{what} ({}): {why} — {}", b.addr, b.error)
 }
 
+fn english_join(items: &[String]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => only.clone(),
+        [first, second] => format!("{first} and {second}"),
+        [.., last] => format!("{}, and {last}", items[..items.len() - 1].join(", ")),
+    }
+}
+
 pub fn headline(f: &Facts) -> Headline {
     // Nothing to work on. Said first: every other card assumes Antigravity is
     // installed, and a button that patches nothing is not an action.
@@ -470,8 +484,9 @@ pub fn headline(f: &Facts) -> Headline {
         return Headline {
             tone: Tone::Off,
             title: "Antigravity not found".into(),
-            detail: "Install Antigravity or use the pencil beside its row below to select its folder."
-                .into(),
+            detail:
+                "Install Antigravity or use the pencil beside its row below to select its folder."
+                    .into(),
             action: None,
         };
     }
@@ -650,7 +665,7 @@ pub fn headline(f: &Facts) -> Headline {
     }
 
     if !f.paid_restart_needed.is_empty() {
-        let apps = f.paid_restart_needed.join(", ");
+        let apps = english_join(&f.paid_restart_needed);
         return Headline {
             tone: Tone::Action,
             title: format!("{apps} must be restarted"),
@@ -905,11 +920,7 @@ mod tests {
         };
         let h = headline(&f);
         assert_eq!(h.tone, Tone::Fixing);
-        assert!(
-            h.detail.contains("Send another message"),
-            "{}",
-            h.detail
-        );
+        assert!(h.detail.contains("Send another message"), "{}", h.detail);
     }
 
     #[test]
@@ -981,11 +992,7 @@ mod tests {
         let h = headline(&f);
         assert_eq!(h.tone, Tone::Fixing);
         assert!(h.detail.contains("outside the bypass"), "{}", h.detail);
-        assert!(
-            h.detail.contains("restart Antigravity"),
-            "{}",
-            h.detail
-        );
+        assert!(h.detail.contains("restart Antigravity"), "{}", h.detail);
     }
 
     #[test]
@@ -1303,7 +1310,10 @@ mod tests {
             refusal: Some((secs(30), 4)),
             ..working()
         };
-        assert_ne!(headline(&refused_after).title, "Google servers are overloaded");
+        assert_ne!(
+            headline(&refused_after).title,
+            "Google servers are overloaded"
+        );
     }
 
     #[test]
@@ -1499,7 +1509,7 @@ mod tests {
         let h_fixing = headline(&fixing_no_free);
         assert_eq!(h_fixing.tone, Tone::Fixing);
         assert!(
-            h_fixing.detail.contains("get a FREE license"),
+            h_fixing.detail.contains("A FREE license is recommended"),
             "{}",
             h_fixing.detail
         );
@@ -1516,7 +1526,7 @@ mod tests {
         let h_stuck = headline(&stuck_no_free);
         assert_eq!(h_stuck.tone, Tone::Action);
         assert!(
-            h_stuck.detail.contains("get a FREE license"),
+            h_stuck.detail.contains("A FREE license is recommended"),
             "{}",
             h_stuck.detail
         );
@@ -1674,7 +1684,9 @@ mod tests {
         let h1 = headline(&f1);
         assert_eq!(h1.tone, Tone::Action);
         assert_eq!(h1.title, "Antigravity 2.0 must be restarted");
-        assert!(h1.detail.contains("Restart Antigravity 2.0 to activate PAID mode"));
+        assert!(h1
+            .detail
+            .contains("Restart Antigravity 2.0 to activate PAID mode"));
 
         let f2 = Facts {
             paid_restart_needed: vec!["Antigravity 2.0".into(), "Codex CLI".into()],
@@ -1683,7 +1695,21 @@ mod tests {
         let h2 = headline(&f2);
         assert_eq!(h2.tone, Tone::Action);
         assert_eq!(h2.title, "Antigravity 2.0 and Codex CLI must be restarted");
-        assert!(h2.detail.contains("Antigravity 2.0, Codex CLI"));
+        assert!(h2.detail.contains("Antigravity 2.0 and Codex CLI"));
+
+        let f3 = Facts {
+            paid_restart_needed: vec![
+                "Antigravity 2.0".into(),
+                "Codex CLI".into(),
+                "Other app".into(),
+            ],
+            ..working()
+        };
+        let h3 = headline(&f3);
+        assert_eq!(
+            h3.title,
+            "Antigravity 2.0, Codex CLI, and Other app must be restarted"
+        );
 
         let f_clear = working();
         assert_eq!(headline(&f_clear).tone, Tone::Wait);

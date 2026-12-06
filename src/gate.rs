@@ -481,7 +481,8 @@ const FORWARDER_INITIAL_LINES: usize = 25;
 
 // The relay log survives upgrades. Recognize markers written by older builds
 // so their recent entries remain visible in the English-language Log tab.
-const LEGACY_REPEAT_MARKER: &str = "↑ \u{0442}\u{043e} \u{0436}\u{0435} \u{0441}\u{0430}\u{043c}\u{043e}\u{0435}";
+const LEGACY_REPEAT_MARKER: &str =
+    "↑ \u{0442}\u{043e} \u{0436}\u{0435} \u{0441}\u{0430}\u{043c}\u{043e}\u{0435}";
 const LEGACY_ERROR_MARKERS: &[&str] = &[
     "PAID \u{043e}\u{0442}\u{043a}\u{0430}\u{0437}",
     "PAID \u{043e}\u{0431}\u{0440}\u{044b}\u{0432}",
@@ -1100,7 +1101,11 @@ mod tests {
             ..r.clone()
         }
         .cut_off());
-        assert!(!Report { started_at: 0, ..r.clone() }.cut_off());
+        assert!(!Report {
+            started_at: 0,
+            ..r.clone()
+        }
+        .cut_off());
         assert!(!Report {
             free_probes_paused: true,
             ..r
@@ -1122,7 +1127,10 @@ mod tests {
             Some(crate::ops::Level::Err)
         );
         assert_eq!(
-            classify_forwarder_line("23:07:31 proxy        Model responded (x1) — route “PAID server”").map(|(l, _)| l),
+            classify_forwarder_line(
+                "23:07:31 proxy        Model responded (x1) — route “PAID server”"
+            )
+            .map(|(l, _)| l),
             Some(crate::ops::Level::Ok)
         );
         for warning in [
@@ -1139,8 +1147,10 @@ mod tests {
             );
         }
         assert_eq!(
-            classify_forwarder_line("00:00:01 proxy        custom proxy now exits in NL — using it again")
-                .map(|(level, _)| level),
+            classify_forwarder_line(
+                "00:00:01 proxy        custom proxy now exits in NL — using it again"
+            )
+            .map(|(level, _)| level),
             Some(crate::ops::Level::Info)
         );
         let legacy_refusal = concat!(
@@ -1157,8 +1167,14 @@ mod tests {
             "\u{0442}\u{043e} \u{0436}\u{0435} \u{0441}\u{0430}\u{043c}\u{043e}\u{0435}",
         );
         assert!(classify_forwarder_line(legacy_repeat).is_none());
-        assert!(classify_forwarder_line("22:50:00 proxy        Proxy-Authorization: Device SECRET.PROOF").is_none());
-        assert!(classify_forwarder_line("22:50:01 proxy        ↑ same message repeated 2 more times").is_none());
+        assert!(classify_forwarder_line(
+            "22:50:00 proxy        Proxy-Authorization: Device SECRET.PROOF"
+        )
+        .is_none());
+        assert!(classify_forwarder_line(
+            "22:50:01 proxy        ↑ same message repeated 2 more times"
+        )
+        .is_none());
 
         let dir = std::env::temp_dir().join(format!("ag-gate-fwd-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
@@ -1175,7 +1191,10 @@ mod tests {
         assert_eq!(first[0].0, crate::ops::Level::Info);
         assert!(read_forwarder_delta(&log_file, &mut offset).is_empty());
 
-        let mut f = std::fs::OpenOptions::new().append(true).open(&log_file).unwrap();
+        let mut f = std::fs::OpenOptions::new()
+            .append(true)
+            .open(&log_file)
+            .unwrap();
         use std::io::Write;
         writeln!(f, "00:00:02 proxy        PAID disconnect after CONNECT [conn=c1] stage=tunnel reason=upstream_eof").unwrap();
         let second = read_forwarder_delta(&log_file, &mut offset);

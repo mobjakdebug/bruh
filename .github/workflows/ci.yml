@@ -55,7 +55,7 @@ jobs:
       - name: Run tests
         shell: bash
         run: |
-          if cargo test --locked --all-targets > cargo-test.log 2>&1; then
+          if cargo test --all-targets > cargo-test.log 2>&1; then
             cat cargo-test.log
           else
             status=$?
@@ -66,4 +66,12 @@ jobs:
             summary="${summary//$'\n'/'%0A'}"
             echo "::error title=Cargo test diagnostics::$summary"
             exit "$status"
+          fi
+          if ! git diff --quiet -- Cargo.lock; then
+            diff="$(git diff -- Cargo.lock)"
+            diff="${diff//'%'/'%25'}"
+            diff="${diff//$'\r'/'%0D'}"
+            diff="${diff//$'\n'/'%0A'}"
+            echo "::error title=Regenerated Cargo.lock::$diff"
+            exit 1
           fi

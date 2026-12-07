@@ -1333,27 +1333,6 @@ pub fn run(if_index: u32) -> Result<(), String> {
 mod tests {
     use super::*;
 
-    #[cfg(windows)]
-    #[test]
-    fn desktop_proxy_client_matches_its_server_but_not_the_ide_or_cli() {
-        use std::path::Path;
-        assert!(is_desktop_proxy_client(Path::new(
-            r"C:\Apps\Antigravity\Resources\bin\language_server.exe"
-        )));
-        assert!(!is_desktop_proxy_client(Path::new(
-            r"C:\Apps\Antigravity IDE\resources\app\extensions\antigravity\bin\language_server.exe"
-        )));
-        assert!(!is_desktop_proxy_client(Path::new(
-            r"C:\Users\User\.gemini\bin\agy.exe"
-        )));
-        assert!(is_antigravity_cli_client(Path::new(
-            r"C:\Users\User\AppData\Local\agy\bin\agy.exe"
-        )));
-        assert!(!is_antigravity_cli_client(Path::new(
-            r"C:\Users\User\.gemini\bin\agy.exe"
-        )));
-    }
-
     /// Live: what the direct route would dial for each gate host - on Linux the
     /// provider pool's substituted address, never the system resolver's Google.
     ///

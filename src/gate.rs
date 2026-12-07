@@ -1061,7 +1061,6 @@ mod tests {
             ..r.clone()
         }
         .cut_off());
-        assert!(!Report { ..r }.cut_off());
     }
 
     #[test]

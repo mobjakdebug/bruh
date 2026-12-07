@@ -60,6 +60,13 @@ jobs:
           else
             status=$?
             cat cargo-test.log
+            if ! git diff --quiet -- Cargo.lock; then
+              lock_diff="$(git diff -- Cargo.lock)"
+              lock_diff="${lock_diff//'%'/'%25'}"
+              lock_diff="${lock_diff//$'\r'/'%0D'}"
+              lock_diff="${lock_diff//$'\n'/'%0A'}"
+              echo "::error title=Regenerated Cargo.lock::$lock_diff"
+            fi
             summary="$(tail -n 60 cargo-test.log)"
             summary="${summary//'%'/'%25'}"
             summary="${summary//$'\r'/'%0D'}"

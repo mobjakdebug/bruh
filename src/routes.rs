@@ -1011,6 +1011,16 @@ pub fn note_used(kind: Kind) {
     }
 }
 
+/// Activity stamp for the gate tunnel served on this thread, if a route has
+/// already committed it. Non-gate proxy tunnels have no route-table record.
+pub fn serving_activity() -> Option<Arc<Activity>> {
+    SERVING.with(|s| {
+        s.borrow()
+            .as_ref()
+            .and_then(|serving| serving.activity.clone())
+    })
+}
+
 /// The route that carried an event on an open or recently closed gate tunnel.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Attributed {

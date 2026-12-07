@@ -89,6 +89,11 @@ pub fn port() -> u16 {
     read_port_slot(&PORT, &port_file(), DEFAULT_PORT)
 }
 
+/// Records the port the local proxy successfully bound, including a fallback.
+fn adopt(port: u16) {
+    adopt_port_slot(&PORT, &port_file(), DEFAULT_PORT, port);
+}
+
 /// The proxy URLs this release can own, including ports used before a listener
 /// had to move outside the Windows dynamic range.
 pub fn all_our_urls() -> Vec<String> {

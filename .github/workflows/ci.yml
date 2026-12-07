@@ -53,4 +53,17 @@ jobs:
         run: cargo fmt --all -- --check
 
       - name: Run tests
-        run: cargo test --locked --all-targets
+        shell: bash
+        run: |
+          if cargo test --locked --all-targets > cargo-test.log 2>&1; then
+            cat cargo-test.log
+          else
+            status=$?
+            cat cargo-test.log
+            summary="$(tail -n 60 cargo-test.log)"
+            summary="${summary//'%'/'%25'}"
+            summary="${summary//$'\r'/'%0D'}"
+            summary="${summary//$'\n'/'%0A'}"
+            echo "::error title=Cargo test diagnostics::$summary"
+            exit "$status"
+          fi

@@ -15,7 +15,9 @@ fn check(status: u32, operation: &str) -> Result<(), String> {
     if status == 0 {
         Ok(())
     } else {
-        Err(format!("Retired WFP routing cleanup — {operation}: 0x{status:08X}"))
+        Err(format!(
+            "Retired WFP routing cleanup — {operation}: 0x{status:08X}"
+        ))
     }
 }
 

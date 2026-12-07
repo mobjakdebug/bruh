@@ -1227,7 +1227,9 @@ fn spawn_proxy_env_maintainer() {
         match crate::endpoint::remove_retired_paid_proxy_env() {
             Ok(true) => log_proxy("Retired proxy environment removed"),
             Ok(false) => {}
-            Err(e) => log_proxy(&format!("Could not remove the retired proxy environment: {e}")),
+            Err(e) => log_proxy(&format!(
+                "Could not remove the retired proxy environment: {e}"
+            )),
         }
         match crate::endpoint::remove_legacy_proxy_env(&proxy::proxy_url()) {
             Ok(true) => log_proxy("Previous system-wide HTTPS_PROXY removed"),
@@ -1698,6 +1700,4 @@ mod tests {
         );
         println!("substituted: {:?}", substituted);
     }
-
-
 }

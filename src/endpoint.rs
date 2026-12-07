@@ -1053,10 +1053,7 @@ pub(crate) fn retired_paid_proxy_urls() -> Vec<String> {
     }
     ports.sort_unstable();
     ports.dedup();
-    ports
-        .into_iter()
-        .map(crate::proxy::url_at)
-        .collect()
+    ports.into_iter().map(crate::proxy::url_at).collect()
 }
 
 pub fn proxy_env_is_paid() -> bool {

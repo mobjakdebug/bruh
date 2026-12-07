@@ -696,12 +696,15 @@ fn integration_row(app: &mut App, ui: &mut egui::Ui, row: &InstallRow) {
             }
             match (&row.path, row.patched) {
                 (Some(path), Some(true)) => {
-                    if widgets::command(ui, widgets::REPAIR, "Undo patch", false, enabled)
-                        .clicked()
+                    if widgets::command(ui, widgets::REPAIR, "Undo patch", false, enabled).clicked()
                     {
                         app.worker.send(Cmd::UnpatchInstall(path.clone()));
                     }
-                    ui.label(widgets::icon_text(widgets::CHECK, "Patch applied", colors.ok));
+                    ui.label(widgets::icon_text(
+                        widgets::CHECK,
+                        "Patch applied",
+                        colors.ok,
+                    ));
                 }
                 (Some(path), Some(false)) => {
                     if widgets::command(ui, widgets::REPAIR, "Apply patch", false, enabled)
@@ -1024,7 +1027,10 @@ fn proxy_configured(app: &App, cap: Cap) -> bool {
 
 fn proxy_heading(app: &App, ui: &mut egui::Ui, _cap: Cap) {
     let colors = theme::palette(ui);
-    let on = app.status.as_ref().is_some_and(|status| status.own_proxy.is_on());
+    let on = app
+        .status
+        .as_ref()
+        .is_some_and(|status| status.own_proxy.is_on());
     let configured = proxy_configured(app, Cap::OwnProxy);
     let (text, color) = if on {
         ("Enabled", colors.ok)
@@ -1047,7 +1053,11 @@ fn proxy_field(app: &mut App, ui: &mut egui::Ui, _cap: Cap) {
     let enabling = app.main_view.is_setting_up(cap);
     let step = Setup::OwnAddress;
     let color = theme::palette(ui);
-    let label = ui.label(egui::RichText::new("Proxy address").size(12.5).color(color.muted));
+    let label = ui.label(
+        egui::RichText::new("Proxy address")
+            .size(12.5)
+            .color(color.muted),
+    );
     let mut submitted = false;
     ui.horizontal(|ui| {
         let button_width = if enabling { 186.0 } else { 128.0 };

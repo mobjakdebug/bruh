@@ -1330,6 +1330,4 @@ mod tests {
         let facts_local_proof = Facts::read(&s, &local_proof_view, Duration::ZERO);
         assert_eq!(facts_local_proof.route.as_deref(), Some("own proxy"));
     }
-
-
 }

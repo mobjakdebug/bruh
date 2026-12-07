@@ -32,12 +32,12 @@ mod elevate;
 mod endpoint;
 mod gate;
 mod gui;
-mod legacy_paid;
 mod health;
 mod hosts_pin;
 mod instances;
 #[cfg(windows)]
 mod launch_guard;
+mod legacy_paid;
 mod loopback;
 mod ls_log;
 #[cfg(target_os = "macos")]
@@ -642,11 +642,7 @@ fn main() {
         // Kept for the old installer/uninstaller contract. It is cleanup only;
         // no command-line mode can reactivate retired routing.
         if mode == "--clear-paid-mode" {
-            std::process::exit(if legacy_paid::clean().is_ok() {
-                0
-            } else {
-                1
-            });
+            std::process::exit(if legacy_paid::clean().is_ok() { 0 } else { 1 });
         }
         if mode == launch_guard::SHORTCUT_FLAG {
             launch_guard::run_shortcut();

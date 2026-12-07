@@ -110,7 +110,6 @@ pub fn all_our_urls() -> Vec<String> {
 /// below can find and remove one that is still installed.
 const CA_NAME: &str = "AG Unlocker local CA";
 
-
 /// How long the byte pump sleeps when both directions are idle. It starts at the
 /// minimum and doubles to the maximum, so an active connection never sleeps and
 /// an idle one costs a wakeup every 50 ms.
@@ -1328,8 +1327,6 @@ pub fn run(if_index: u32) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-
 
     #[cfg(windows)]
     #[test]

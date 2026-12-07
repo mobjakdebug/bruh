@@ -315,9 +315,7 @@ impl App {
     fn on_input_key(&mut self, k: KeyEvent, ctrl: bool) {
         let Some(input) = &mut self.input else { return };
         let text = match input {
-            Input::Path { text, .. }
-            | Input::OwnProxy { text }
-            | Input::CustomDns { text } => text,
+            Input::Path { text, .. } | Input::OwnProxy { text } | Input::CustomDns { text } => text,
         };
         match k.code {
             KeyCode::Esc => self.input = None,

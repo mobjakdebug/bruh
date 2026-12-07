@@ -43,7 +43,9 @@ pub fn pending() -> bool {
 #[cfg(windows)]
 pub fn clean() -> Result<(), String> {
     if !crate::utils::is_admin() {
-        return Err("Administrator privileges are required to remove old routing firewall rules.".into());
+        return Err(
+            "Administrator privileges are required to remove old routing firewall rules.".into(),
+        );
     }
     crate::paid_windows::clean()
 }

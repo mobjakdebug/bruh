@@ -1061,17 +1061,16 @@ mod tests {
             ..r.clone()
         }
         .cut_off());
-        assert!(!Report {
-            ..r
-        }
-        .cut_off());
+        assert!(!Report { ..r }.cut_off());
     }
 
     #[test]
     fn forwarder_line_classification_and_delta_reader_skip_secrets() {
         assert_eq!(
-            classify_forwarder_line("23:07:31 proxy        Model responded (x1) — route “custom proxy”")
-                .map(|(level, _)| level),
+            classify_forwarder_line(
+                "23:07:31 proxy        Model responded (x1) — route “custom proxy”"
+            )
+            .map(|(level, _)| level),
             Some(crate::ops::Level::Ok)
         );
         for retired in [
@@ -1134,7 +1133,11 @@ mod tests {
             .open(&log_file)
             .unwrap();
         use std::io::Write;
-        writeln!(f, "00:00:02 proxy        Connection dropped during model response [conn=c1]").unwrap();
+        writeln!(
+            f,
+            "00:00:02 proxy        Connection dropped during model response [conn=c1]"
+        )
+        .unwrap();
         let second = read_forwarder_delta(&log_file, &mut offset);
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].0, crate::ops::Level::Err);

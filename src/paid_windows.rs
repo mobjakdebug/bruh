@@ -49,13 +49,18 @@ fn run_powershell(script: &str, timeout: Duration) -> Result<(), String> {
         &format!("$ErrorActionPreference='Stop'; {script}"),
         timeout,
     )
-    .ok_or_else(|| "Windows did not respond while cleaning up previous routing settings".to_string())?;
+    .ok_or_else(|| {
+        "Windows did not respond while cleaning up previous routing settings".to_string()
+    })?;
     if output.status.success() {
         Ok(())
     } else {
         let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
         if reason.is_empty() {
-            Err(format!("Windows cleanup failed with status {}", output.status))
+            Err(format!(
+                "Windows cleanup failed with status {}",
+                output.status
+            ))
         } else {
             Err(reason)
         }
@@ -151,17 +156,26 @@ fn restore_gemini_fuse(exe: &Path) -> Result<(), String> {
         .copied()
         .ok_or_else(|| format!("{}: Electron fuse table is truncated", exe.display()))?;
     if fuse_count <= 4 {
-        return Err(format!("{}: Electron fuse table is incomplete", exe.display()));
+        return Err(format!(
+            "{}: Electron fuse table is incomplete",
+            exe.display()
+        ));
     }
     let index = start + ELECTRON_FUSES_SENTINEL.len() + 2 + 4;
     let Some(slot) = bytes.get_mut(index) else {
-        return Err(format!("{}: Electron fuse table is truncated", exe.display()));
+        return Err(format!(
+            "{}: Electron fuse table is truncated",
+            exe.display()
+        ));
     };
     if *slot == b'1' {
         return Ok(());
     }
     if *slot != b'0' {
-        return Err(format!("{}: Electron fuse #4 has an unknown value", exe.display()));
+        return Err(format!(
+            "{}: Electron fuse #4 has an unknown value",
+            exe.display()
+        ));
     }
     *slot = b'1';
     let temp = exe.with_extension("exe.aiu-cleanup.tmp");
@@ -292,9 +306,7 @@ fn restore_claude_code() -> Result<(), String> {
         None
     };
     let retired = crate::endpoint::retired_paid_proxy_urls();
-    let is_retired_proxy = |value: &str| {
-        retired.iter().any(|url| value.eq_ignore_ascii_case(url))
-    };
+    let is_retired_proxy = |value: &str| retired.iter().any(|url| value.eq_ignore_ascii_case(url));
     let managed_proxy_present = ["HTTP_PROXY", "HTTPS_PROXY"].iter().any(|key| {
         env.get(*key)
             .and_then(serde_json::Value::as_str)
@@ -309,7 +321,9 @@ fn restore_claude_code() -> Result<(), String> {
         let managed = if key == "NO_PROXY" {
             managed_proxy_present && current.as_deref() == Some("localhost,127.0.0.1,::1")
         } else {
-            current.as_deref().is_some_and(|value| is_retired_proxy(value))
+            current
+                .as_deref()
+                .is_some_and(|value| is_retired_proxy(value))
         };
         // Restore only the exact values the retired feature wrote. If the user
         // changed a proxy since then, keep it and discard only our stale backup.
@@ -402,13 +416,18 @@ fn collect_errors(errors: Vec<String>) -> Result<(), String> {
 /// Idempotently reverts user settings and persistent policies from old builds.
 pub fn clean() -> Result<(), String> {
     if !crate::utils::is_admin() {
-        return Err("Administrator privileges are required to remove old paid-routing state.".into());
+        return Err(
+            "Administrator privileges are required to remove old paid-routing state.".into(),
+        );
     }
 
     let mut errors = Vec::new();
     for (name, result) in [
         ("PowerShell profile", remove_codex_profile_hook()),
-        ("Gemini Desktop", restore_gemini_desktop(legacy_app_was_enabled("gemini-desktop"))),
+        (
+            "Gemini Desktop",
+            restore_gemini_desktop(legacy_app_was_enabled("gemini-desktop")),
+        ),
         ("Claude Desktop", remove_claude_desktop_policy()),
         ("Claude Code", restore_claude_code()),
         ("Antigravity IDE setting", crate::paid_ide_hub::restore()),

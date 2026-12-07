@@ -746,9 +746,15 @@ fn startup_housekeeping(ctx: &mut Ctx) {
     if crate::legacy_paid::pending() {
         if is_admin() {
             if let Err(error) = crate::legacy_paid::clean() {
-                ctx.log(Level::Err, format!("Could not remove previous routing settings: {error}"));
+                ctx.log(
+                    Level::Err,
+                    format!("Could not remove previous routing settings: {error}"),
+                );
             } else {
-                ctx.log(Level::Info, "Removed previous routing settings; current routes are local or user-provided.");
+                ctx.log(
+                    Level::Info,
+                    "Removed previous routing settings; current routes are local or user-provided.",
+                );
             }
         } else {
             ctx.log(
@@ -1546,9 +1552,6 @@ fn repair(ctx: &mut Ctx) {
         return;
     }
     ctx.log(Level::Ok, "The bypass service was reinstalled and started.");
-    #[cfg(windows)]
-    {
-    }
     // DNS is put back only when it was wanted, or when nothing else is: a user
     // running just their own proxy must not get DNS rules from a repair.
     let with_dns = ctx.settings.dns || !routes_want_relay(&ctx.settings);

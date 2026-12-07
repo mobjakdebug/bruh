@@ -71,17 +71,32 @@ begin
   Link.Save;
 end;
 
+function HasLegacyRoutingState(): Boolean;
+var
+  StateDir: String;
+begin
+  StateDir := ExpandConstant('{localappdata}\AGUnlocker\');
+  Result := FileExists(StateDir + 'paid-proxy-enabled') or
+            FileExists(StateDir + 'paid-ide-enabled') or
+            FileExists(StateDir + 'paid-wfp-state.json') or
+            FileExists(StateDir + 'paid-ide-hub-setting.json') or
+            FileExists(StateDir + 'paid-claude-backup.json') or
+            FileExists(StateDir + 'paid-codex-daemon.stamp') or
+            FileExists(StateDir + 'paid_proxy_port') or
+            FileExists(StateDir + 'paid-cleanup-pending');
+end;
+
 function InitializeUninstall(): Boolean;
 var
   ExitCode: Integer;
 begin
   Result := True;
-  if not FileExists(ExpandConstant('{localappdata}\AGUnlocker\paid-proxy-enabled')) then Exit;
+  if not HasLegacyRoutingState() then Exit;
   if not ShellExec('runas', ExpandConstant('{app}\ag_unlocker.exe'), '--clear-paid-mode',
                    '', SW_HIDE, ewWaitUntilTerminated, ExitCode) then Result := False
   else Result := ExitCode = 0;
   if not Result then
-    MsgBox('Let AI Unlocker disable paid routing before uninstalling.',
+    MsgBox('Let AI Unlocker remove its previous routing settings before uninstalling.',
            mbError, MB_OK);
 end;
 

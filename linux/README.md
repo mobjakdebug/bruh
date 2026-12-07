@@ -3,7 +3,7 @@
 Unlock Antigravity 2.0 / IDE / CLI on Linux. The app provides two features:
 
 1. **Client binary and JavaScript patching** — removes the eligibility check.
-2. **Proxy routing (bypasses the “User location is not supported” error 400)** — starts a local proxy and routes requests to Google servers through an exit in a supported region, avoiding the server-side regional block. You do **not** need your own VPN or proxy; the built-in exit is used.
+2. **Local proxy routing** — uses direct and VPN routes where they are reachable, or an HTTP proxy that you configure yourself. AI Unlocker does not provide a remote exit, so availability depends on your network or your own proxy.
 
 AI Unlocker itself runs as a **regular user** and installs under your home directory; do not run it with `sudo`. If Antigravity is installed in a root-owned directory such as `/opt`, `pkexec` may ask for authorization only to write or restore the client patch.
 
@@ -30,7 +30,7 @@ The Snap version cannot be patched because it is read-only. Use a non-Snap insta
 
 ## Features not yet available on Linux
 
-The DNS layer (NRPT rules and the local relay on `:53`) is Windows-only. On Linux, the client patch and proxy route through the built-in exit are available; the DNS switches in the window do not install anything.
+The system DNS layer (Windows NRPT rules and the local forwarder on `:53`) is Windows-only. On Linux, client patching and local/custom-proxy routing are available; the DNS switches in the window do not install anything. No bundled exit is included.
 
 ## Files
 

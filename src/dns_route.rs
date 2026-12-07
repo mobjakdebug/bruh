@@ -171,9 +171,6 @@ pub fn feedback(host: &str, ip: Ipv4Addr, answered: bool) {
 }
 
 fn check_all() {
-    if crate::dns_forwarder::free_checks_paused() {
-        return;
-    }
     refresh_settings();
     let generation = match state().lock() {
         Ok(s) => s.generation,

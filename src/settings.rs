@@ -48,25 +48,6 @@ pub struct Settings {
     /// from an in-memory `Settings` the watchdog never sees.
     pub auto_patch: bool,
 
-    #[serde(default)]
-    pub group_key: String,
-
-    // Preserve saved keys in existing settings for users who run an older build.
-    #[serde(
-        default,
-        rename = "license_key",
-        skip_serializing_if = "String::is_empty"
-    )]
-    legacy_license_key: String,
-
-    /// When the group code and the user's own proxy were last set (unix
-    /// seconds, 0 = never). The one added later goes first in the route table
-    /// (owner, 2026-10-05).
-    #[serde(default)]
-    pub group_key_at: u64,
-    #[serde(default)]
-    pub own_proxy_at: u64,
-
     /// The user switched the client patch **off** on purpose.
     ///
     /// The one thing auto-patch must never do is put back a patch the user took
@@ -88,13 +69,12 @@ pub struct Settings {
     /// on when any of its parts is, which keeps one truth instead of two.
     pub dns: bool,
     pub local_proxy: bool,
-    pub group_proxy: bool,
 
     /// Diagnostics only, set by hand in `settings.json`, never by the window:
-    /// the one route the gate hosts may take (`own`, `group`, `exits`, `relay`,
-    /// `direct`, `vpn`), so a measurement can say which path it timed. Empty =
-    /// the normal route table. A named route that is not usable yields no route
-    /// at all rather than quietly measuring another one.
+    /// the route to test (`own`, `direct`, or `vpn`). Empty or unknown values
+    /// use the normal route table. A recognized value restricts the ordered
+    /// candidates to that route; if it is unusable, the table is empty, though
+    /// the proxy's separate last-resort direct fallback may still connect.
     #[serde(default)]
     pub debug_route: String,
 
@@ -162,15 +142,10 @@ impl Default for Settings {
         Self {
             client_patch: false,
             auto_patch: true,
-            group_key: String::new(),
-            legacy_license_key: String::new(),
-            group_key_at: 0,
-            own_proxy_at: 0,
             patch_declined: false,
             decline_unrecorded: false,
             dns: true,
             local_proxy: true,
-            group_proxy: false,
             debug_route: String::new(),
             disabled_providers: Vec::new(),
             custom_dns: String::new(),
@@ -238,14 +213,6 @@ impl Settings {
         self.auto_patch && !self.patch_declined
     }
 
-    pub fn group_proxy_configured(&self) -> bool {
-        !self.group_key.trim().is_empty()
-    }
-
-    pub fn group_proxy_wanted(&self) -> bool {
-        self.group_proxy && self.group_proxy_configured()
-    }
-
     pub fn provider_enabled(&self, name: &str) -> bool {
         !self
             .disabled_providers
@@ -298,14 +265,10 @@ fn parse(text: &str) -> Option<Settings> {
     let value: serde_json::Value =
         serde_json::from_str(text.trim_start_matches('\u{feff}')).ok()?;
     let unrecorded = value.get("patch_declined").is_none();
-    let group_unrecorded = value.get("group_proxy").is_none();
     let mut s: Settings = serde_json::from_value(value).ok()?;
     if unrecorded {
         s.patch_declined = !s.client_patch;
         s.decline_unrecorded = true;
-    }
-    if group_unrecorded || !s.group_proxy_configured() {
-        s.group_proxy = s.group_proxy_configured();
     }
     Some(s)
 }
@@ -475,27 +438,7 @@ pub fn manual_paths() -> Vec<PathBuf> {
 /// Read by the relay, which restores the proxy variable at every start: without
 /// this it put back a route the window had just switched off.
 pub fn local_proxy_wanted() -> bool {
-    !crate::paid::antigravity_enabled() && cached().local_proxy
-}
-
-/// Whether the configured group proxy may be used as a route.
-pub fn group_proxy_enabled() -> bool {
-    !crate::paid::antigravity_enabled() && cached().group_proxy_wanted()
-}
-
-pub(crate) fn free_bypass_wanted() -> bool {
-    let c = cached();
-    c.dns || c.local_proxy || c.group_proxy_wanted()
-}
-
-/// The user's own proxy was set after the group code, so it goes first.
-pub fn own_proxy_first() -> bool {
-    let c = cached();
-    c.own_proxy_at > c.group_key_at
-}
-
-pub fn group_key() -> String {
-    cached().group_key.clone()
+    cached().local_proxy
 }
 
 pub fn debug_route() -> String {
@@ -512,7 +455,6 @@ mod tests {
         // "first run" path that every new user takes.
         let s = Settings::default();
         assert!(s.dns && s.local_proxy && s.auto_patch);
-        assert!(!s.group_proxy_wanted());
         assert!(s.rotate_providers, "the pool races by default");
         assert!(
             !s.client_patch,
@@ -522,18 +464,6 @@ mod tests {
             s.auto_patch_wanted(),
             "a fresh install is patched unasked (D27): that is what auto-patch is for"
         );
-    }
-
-    #[test]
-    fn legacy_group_switch_requires_a_code_and_keeps_explicit_opt_out() {
-        let empty = parse(r#"{"group_proxy":true,"group_key":" "}"#).unwrap();
-        assert!(!empty.group_proxy);
-        assert!(!empty.group_proxy_wanted());
-        let enabled = parse(r#"{"group_proxy":true,"group_key":"saved"}"#).unwrap();
-        assert!(enabled.group_proxy_wanted());
-        let disabled = parse(r#"{"group_proxy":false,"group_key":"saved"}"#).unwrap();
-        assert!(disabled.group_proxy_configured());
-        assert!(!disabled.group_proxy_wanted());
     }
 
     /// G38 under D27: switching the patch off keeps it off, whatever auto-patch

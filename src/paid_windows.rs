@@ -1,142 +1,27 @@
-//! Windows containment and launch settings for paid IDE/application routing.
+//! Cleanup-only migration helpers for the retired PAID gateway mode.
+//!
+//! This module deliberately contains no activation, routing, or app-selection
+//! API. It only restores user settings and removes firewall state written by
+//! older releases.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use crate::paid::{PaidApp, PaidAppStatus};
+const IDE_BOOTSTRAP_START: &str = "/* AI Unlocker paid IDE proxy */";
+const IDE_BOOTSTRAP_END: &str = "/* End AI Unlocker paid IDE proxy */";
+const FIREWALL_GROUP: &str = "AI Unlocker Paid IDE";
+const GEMINI_BOOTSTRAP_START: &str = "/* AI Unlocker paid Gemini proxy */";
+const GEMINI_BOOTSTRAP_END: &str = "/* End AI Unlocker paid Gemini proxy */";
+const ELECTRON_FUSES_SENTINEL: &[u8] = b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
 
-const GROUP: &str = "AI Unlocker Paid IDE";
-const CLAUDE_FAMILY: &str = "Claude_pzs8sxrjxfjjc";
-
-fn quote(value: &str) -> String {
-    format!("'{}'", value.replace('\'', "''"))
-}
-
-fn clean_ps_error(stderr: &str, status: std::process::ExitStatus) -> String {
-    let mut lines = Vec::new();
-    for line in stderr.lines() {
-        let trimmed = line.trim();
-        if trimmed.starts_with("At line:")
-            || trimmed.starts_with("\u{0441}\u{0442}\u{0440}\u{043e}\u{043a}\u{0430}:")
-            || trimmed.starts_with("+ ")
-            || trimmed.starts_with('~')
-            || trimmed.starts_with("CategoryInfo")
-            || trimmed.starts_with("FullyQualifiedErrorId")
-        {
-            break;
-        }
-        if !trimmed.is_empty() {
-            lines.push(trimmed);
-        }
-    }
-    let msg = lines.join(" ");
-    if msg.contains("Enable Windows Firewall for all profiles before enabling paid routing.") {
-        return "Enable Windows Firewall for all profiles before enabling PAID.".into();
-    }
-    if msg.contains("Claude Desktop already has a managed") {
-        return "Claude Desktop already has a managed proxy or PAC. AI Unlocker left this setting unchanged.".into();
-    }
-    if msg.contains("Claude Desktop PAID policy failed verification.") {
-        return "Windows could not verify the PAID setting for Claude Desktop.".into();
-    }
-    if msg.is_empty() {
-        format!("Windows setup failed with status {status}")
-    } else {
-        msg
-    }
-}
-
-fn ps(script: &str) -> Result<(), String> {
-    let output = crate::utils::powershell_within(
-        &format!("$ErrorActionPreference='Stop'; {script}"),
-        Duration::from_secs(75),
-    )
-    .ok_or("Windows did not respond while configuring PAID mode")?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    crate::dns_forwarder::log_proxy(&format!(
-        "paid powershell failed ({}): {}",
-        output.status, reason
-    ));
-    Err(clean_ps_error(&reason, output.status))
-}
-
-fn collect_programs(root: &Path, programs: &mut Vec<PathBuf>) -> io::Result<()> {
-    use std::os::windows::fs::MetadataExt;
-    const REPARSE_POINT: u32 = 0x400;
-    for entry in fs::read_dir(root)? {
-        let entry = entry?;
-        let kind = entry.file_type()?;
-        if kind.is_dir() && entry.metadata()?.file_attributes() & REPARSE_POINT == 0 {
-            collect_programs(&entry.path(), programs)?;
-        } else if kind.is_file() {
-            let path = entry.path();
-            if path
-                .extension()
-                .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-                && !entry.file_name().to_string_lossy().starts_with("unins")
-            {
-                programs.push(path);
-            }
-        }
-    }
-    Ok(())
-}
-
-const BOOTSTRAP: &str = include_str!("paid_ide_bootstrap.js");
-const BOOTSTRAP_START: &str = "/* AI Unlocker paid IDE proxy */";
-const BOOTSTRAP_END_MARKER: &str = "/* End AI Unlocker paid IDE proxy */";
-const IDE_CONFIGURED: &str = "ide-bootstrap-v1\n";
-
-#[derive(Debug)]
-struct Ide {
-    exe: PathBuf,
-    entry: PathBuf,
-}
-
-fn ide(install: &Path) -> Option<Ide> {
-    if crate::install_label(install) != "Antigravity IDE" {
-        return None;
-    }
-    let exe = ["Antigravity IDE.exe", "Antigravity.exe"]
-        .into_iter()
-        .map(|name| install.join(name))
-        .find(|path| path.is_file())?;
-    let app = install.join("resources/app");
-    let entry = app.join("out/main.js");
-    let package: serde_json::Value =
-        serde_json::from_slice(&fs::read(app.join("package.json")).ok()?).ok()?;
-    if package["type"] != "module"
-        || !matches!(
-            package["main"].as_str(),
-            Some("./out/main.js" | "out/main.js")
-        )
-        || !entry.is_file()
-    {
-        return None;
-    }
-    Some(Ide { exe, entry })
-}
-
-fn installations() -> Vec<Ide> {
-    let mut installs = crate::find_all_installs();
-    installs.extend(crate::settings::manual_paths());
-    let mut ides: Vec<_> = installs.iter().filter_map(|root| ide(root)).collect();
-    ides.sort_by(|left, right| left.exe.cmp(&right.exe));
-    ides.dedup_by(|left, right| left.exe == right.exe);
-    ides
-}
-
-fn original_source(source: &str) -> Result<&str, String> {
-    if !source.starts_with(BOOTSTRAP_START) {
+fn original_ide_source(source: &str) -> Result<&str, String> {
+    if !source.starts_with(IDE_BOOTSTRAP_START) {
         return Ok(source);
     }
     let (_, after) = source
-        .split_once(BOOTSTRAP_END_MARKER)
+        .split_once(IDE_BOOTSTRAP_END)
         .ok_or_else(|| "Could not read Antigravity IDE launch settings".to_string())?;
     after
         .strip_prefix("\r\n")
@@ -144,8 +29,13 @@ fn original_source(source: &str) -> Result<&str, String> {
         .ok_or_else(|| "Could not read Antigravity IDE launch settings".to_string())
 }
 
+/// Removes only the launch hook installed by the retired PAID mode.
+///
+/// Kept for the ordinary IDE unpatch path too: old builds could have left this
+/// hook in `main.js`, and that file has no backup of its own when the user
+/// upgrades before disabling PAID.
 pub(crate) fn remove_bootstrap(path: &Path, source: &str) -> Result<bool, String> {
-    let original = original_source(source)?;
+    let original = original_ide_source(source)?;
     if original.len() == source.len() {
         return Ok(false);
     }
@@ -154,2509 +44,410 @@ pub(crate) fn remove_bootstrap(path: &Path, source: &str) -> Result<bool, String
     Ok(true)
 }
 
-fn install_bootstrap(entry: &Path) -> Result<(), String> {
-    let source =
-        fs::read_to_string(entry).map_err(|error| format!("{}: {error}", entry.display()))?;
-    if source.starts_with(BOOTSTRAP) {
-        return Ok(());
-    }
-    let original = original_source(&source)?;
-    crate::patch_ide::write_atomic(entry, &format!("{BOOTSTRAP}{original}"))
-        .map_err(|error| format!("{}: {error}", entry.display()))
-}
-
-pub(crate) fn repair_bootstrap(install: &Path) -> Result<(), String> {
-    use std::io::Read;
-    let Some(ide) = ide(install) else {
-        return Ok(());
-    };
-    let mut head = vec![0; BOOTSTRAP.len()];
-    let mut file = fs::File::open(&ide.entry).map_err(|error| error.to_string())?;
-    match file.read_exact(&mut head) {
-        Ok(()) if head == BOOTSTRAP.as_bytes() => return Ok(()),
-        Ok(()) => {}
-        Err(error) if error.kind() == io::ErrorKind::UnexpectedEof => {}
-        Err(error) => return Err(error.to_string()),
-    }
-    drop(file);
-    install_bootstrap(&ide.entry)
-}
-
-pub fn discover_apps(installs: &[crate::ops::InstallRow]) -> Vec<PaidAppStatus> {
-    let active = crate::paid::active_apps();
-    let msix = discover_msix_packages();
-    let find_ag = |label: &str| -> (bool, Option<String>) {
-        match installs
-            .iter()
-            .find(|row| row.label == label)
-            .and_then(|row| row.path.as_ref())
-        {
-            Some(path) => (true, Some(path.display().to_string())),
-            None => (false, None),
+fn run_powershell(script: &str, timeout: Duration) -> Result<(), String> {
+    let output = crate::utils::powershell_within(
+        &format!("$ErrorActionPreference='Stop'; {script}"),
+        timeout,
+    )
+    .ok_or_else(|| "Windows did not respond while cleaning up previous routing settings".to_string())?;
+    if output.status.success() {
+        Ok(())
+    } else {
+        let reason = String::from_utf8_lossy(&output.stderr).trim().to_string();
+        if reason.is_empty() {
+            Err(format!("Windows cleanup failed with status {}", output.status))
+        } else {
+            Err(reason)
         }
-    };
-    PaidApp::ALL
-        .into_iter()
-        .map(|app| {
-            let (found, path_hint) = match app {
-                PaidApp::AntigravityDesktop => find_ag("Antigravity 2.0"),
-                PaidApp::AntigravityIde => match installs
-                    .iter()
-                    .find(|row| row.label == "Antigravity IDE")
-                    .and_then(|row| row.path.as_ref())
-                    .filter(|path| ide(path).is_some())
-                {
-                    Some(path) => (true, Some(path.display().to_string())),
-                    None => (false, None),
-                },
-                PaidApp::AntigravityCli => find_ag("Antigravity CLI"),
-                PaidApp::AntigravityVscode => find_ag("Antigravity for VS Code"),
-                PaidApp::ClaudeCode => match find_claude_code() {
-                    Some(path) => (true, Some(path.display().to_string())),
-                    None => (false, None),
-                },
-                PaidApp::ClaudeDesktop => (msix.claude.is_some(), msix.claude.clone()),
-                PaidApp::CodexCli => match codex_cli_path().filter(|path| path.is_file()) {
-                    Some(path) => (true, Some(path.display().to_string())),
-                    None => (false, None),
-                },
-                PaidApp::ChatGptDesktop => match msix.chatgpt.clone() {
-                    Some(pkg) => (true, Some(pkg)),
-                    None => (false, None),
-                },
-                PaidApp::GeminiDesktop => match find_gemini_desktop() {
-                    Some(path) => (true, Some(path.display().to_string())),
-                    None => (false, None),
-                },
-            };
-            PaidAppStatus {
-                app,
-                found,
-                path_hint,
-                active: active.contains(&app),
-            }
-        })
-        .collect()
+    }
 }
 
-const GEMINI_BOOTSTRAP: &str = include_str!("paid_gemini_bootstrap.js");
-const GEMINI_BOOTSTRAP_START: &str = "/* AI Unlocker paid Gemini proxy */";
-const GEMINI_BOOTSTRAP_END: &str = "/* End AI Unlocker paid Gemini proxy */";
-const ELECTRON_FUSES_SENTINEL: &[u8] = b"dL7pKGdnNz796PbbjQWNKmHXBZaB9tsX";
-
-fn find_gemini_desktop() -> Option<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA")?;
-    let exe = PathBuf::from(local).join(r"Google\Gemini\Gemini.exe");
-    exe.is_file().then_some(exe)
+/// Removes the managed function block from both PowerShell profile locations,
+/// preserving all user-written text and the file's original encoding.
+fn remove_codex_profile_hook() -> Result<(), String> {
+    const SCRIPT: &str = r#"
+$documents = [Environment]::GetFolderPath('MyDocuments')
+if (!$documents) { throw 'Windows did not return the Documents folder.' }
+$start = '# BEGIN AI Unlocker PAID Codex'
+$end = '# END AI Unlocker PAID Codex'
+$pattern = '(?ms)\r?\n' + [regex]::Escape($start) + '\r?\n.*?^' + [regex]::Escape($end) + '\r?\n'
+foreach ($shell in 'WindowsPowerShell', 'PowerShell') {
+    $file = Join-Path (Join-Path $documents $shell) 'profile.ps1'
+    if (![IO.File]::Exists($file)) { continue }
+    $reader = [IO.StreamReader]::new($file, [Text.UTF8Encoding]::new($false, $true), $true)
+    try {
+        $text = $reader.ReadToEnd()
+        $encoding = $reader.CurrentEncoding
+    } finally {
+        $reader.Dispose()
+    }
+    $next = [regex]::Replace($text, $pattern, '')
+    if ($next.Contains($start) -or $next.Contains($end)) {
+        throw "The managed AI Unlocker block is incomplete in $file."
+    }
+    if ($next -cne $text) { [IO.File]::WriteAllText($file, $next, $encoding) }
+}
+"#;
+    run_powershell(SCRIPT, Duration::from_secs(30))?;
+    let stamp = crate::dns_forwarder::log_dir().join("paid-codex-daemon.stamp");
+    remove_file_if_exists(&stamp)
 }
 
-fn gemini_install_dirs() -> Vec<PathBuf> {
+fn gemini_app_dirs() -> Vec<PathBuf> {
     let Some(local) = std::env::var_os("LOCALAPPDATA") else {
         return Vec::new();
     };
     let root = PathBuf::from(local).join(r"Google\Gemini");
-    let Ok(entries) = fs::read_dir(&root) else {
+    let Ok(entries) = fs::read_dir(root) else {
         return Vec::new();
     };
     let mut dirs: Vec<PathBuf> = entries
         .flatten()
-        .map(|e| e.path())
-        .filter(|p| {
-            p.is_dir()
-                && p.file_name()
-                    .and_then(|n| n.to_str())
-                    .is_some_and(|n| n.starts_with("app-"))
-                && p.join("Gemini.exe").is_file()
-                && p.join(r"resources\app.asar").is_file()
+        .map(|entry| entry.path())
+        .filter(|path| {
+            path.is_dir()
+                && path
+                    .file_name()
+                    .and_then(|name| name.to_str())
+                    .is_some_and(|name| name.starts_with("app-"))
+                && path.join(r"resources\app.asar").is_file()
         })
         .collect();
     dirs.sort();
     dirs
 }
 
-fn set_electron_asar_integrity_fuse_in_bytes(
-    data: &mut [u8],
-    enabled: bool,
-) -> Result<bool, String> {
-    let pos = data
-        .windows(ELECTRON_FUSES_SENTINEL.len())
-        .position(|w| w == ELECTRON_FUSES_SENTINEL)
-        .ok_or_else(|| "Electron fuses block was not found in Gemini.exe".to_string())?;
-    let len_idx = pos + ELECTRON_FUSES_SENTINEL.len() + 1;
-    let fuses_len = *data
-        .get(len_idx)
-        .ok_or_else(|| "Electron fuses header in Gemini.exe is corrupted".to_string())?
-        as usize;
-    if fuses_len <= 4 {
-        return Err("Not enough Electron fuse flags in Gemini.exe".into());
-    }
-    let fuse4_idx = pos + ELECTRON_FUSES_SENTINEL.len() + 2 + 4;
-    let slot = data
-        .get_mut(fuse4_idx)
-        .ok_or_else(|| "Fuse #4 index is out of bounds for Gemini.exe".to_string())?;
-    let target = if enabled { b'1' } else { b'0' };
-    if *slot == target {
-        return Ok(false);
-    }
-    *slot = target;
-    Ok(true)
-}
-
-fn set_electron_asar_integrity_fuse(exe: &Path, enabled: bool) -> Result<(), String> {
-    let mut data = fs::read(exe).map_err(|e| format!("{}: {e}", exe.display()))?;
-    if !set_electron_asar_integrity_fuse_in_bytes(&mut data, enabled)? {
-        return Ok(());
-    }
-    let tmp = exe.with_extension("exe.tmp");
-    fs::write(&tmp, &data).map_err(|e| format!("{}: {e}", tmp.display()))?;
-    fs::rename(&tmp, exe).map_err(|e| {
-        let _ = fs::remove_file(&tmp);
-        format!("{}: {e}", exe.display())
-    })
-}
-
-fn patch_gemini_main_bytes(bytes: &[u8], enable: bool) -> Result<Vec<u8>, String> {
+fn strip_gemini_bootstrap(bytes: &[u8]) -> Result<Vec<u8>, String> {
     let source = std::str::from_utf8(bytes)
-        .map_err(|_| "src/main.js inside Gemini app.asar is not UTF-8".to_string())?;
-    let stripped = if source.starts_with(GEMINI_BOOTSTRAP_START) {
-        let (_, after) = source.split_once(GEMINI_BOOTSTRAP_END).ok_or_else(|| {
-            "Could not parse the AI Unlocker header in Gemini app.asar".to_string()
-        })?;
-        after
-            .strip_prefix("\r\n")
-            .or_else(|| after.strip_prefix('\n'))
-            .unwrap_or(after)
-    } else {
-        source
-    };
-    if !enable {
-        return Ok(stripped.as_bytes().to_vec());
+        .map_err(|_| "Gemini's app.asar entry is not UTF-8".to_string())?;
+    if !source.starts_with(GEMINI_BOOTSTRAP_START) {
+        return Ok(bytes.to_vec());
     }
-    Ok(format!("{GEMINI_BOOTSTRAP}{stripped}").into_bytes())
+    let (_, after) = source
+        .split_once(GEMINI_BOOTSTRAP_END)
+        .ok_or_else(|| "Could not parse the old Gemini launch hook".to_string())?;
+    let original = after
+        .strip_prefix("\r\n")
+        .or_else(|| after.strip_prefix('\n'))
+        .unwrap_or(after);
+    Ok(original.as_bytes().to_vec())
 }
 
-fn configure_gemini_desktop(enable: bool) -> Result<(), String> {
-    let dirs = gemini_install_dirs();
-    if dirs.is_empty() {
-        if enable {
-            return Err("Gemini installation directory (app-*) was not found".into());
-        }
+fn restore_gemini_fuse(exe: &Path) -> Result<(), String> {
+    if !exe.is_file() {
         return Ok(());
     }
-    for dir in dirs {
-        let exe = dir.join("Gemini.exe");
-        let asar = dir.join(r"resources\app.asar");
-        if enable {
-            set_electron_asar_integrity_fuse(&exe, false)?;
-            crate::asar::rewrite_asar_entry(&asar, "src/main.js", |raw| {
-                patch_gemini_main_bytes(raw, true)
-            })?;
-        } else {
-            let _ = crate::asar::rewrite_asar_entry(&asar, "src/main.js", |raw| {
-                patch_gemini_main_bytes(raw, false)
-            });
-            let _ = set_electron_asar_integrity_fuse(&exe, true);
-        }
+    let mut bytes = fs::read(exe).map_err(|error| format!("{}: {error}", exe.display()))?;
+    let Some(start) = bytes
+        .windows(ELECTRON_FUSES_SENTINEL.len())
+        .position(|window| window == ELECTRON_FUSES_SENTINEL)
+    else {
+        // Some old Gemini builds did not use Electron fuses.
+        return Ok(());
+    };
+    let length_index = start + ELECTRON_FUSES_SENTINEL.len() + 1;
+    let fuse_count = bytes
+        .get(length_index)
+        .copied()
+        .ok_or_else(|| format!("{}: Electron fuse table is truncated", exe.display()))?;
+    if fuse_count <= 4 {
+        return Err(format!("{}: Electron fuse table is incomplete", exe.display()));
+    }
+    let index = start + ELECTRON_FUSES_SENTINEL.len() + 2 + 4;
+    let Some(slot) = bytes.get_mut(index) else {
+        return Err(format!("{}: Electron fuse table is truncated", exe.display()));
+    };
+    if *slot == b'1' {
+        return Ok(());
+    }
+    if *slot != b'0' {
+        return Err(format!("{}: Electron fuse #4 has an unknown value", exe.display()));
+    }
+    *slot = b'1';
+    let temp = exe.with_extension("exe.aiu-cleanup.tmp");
+    fs::write(&temp, bytes).map_err(|error| format!("{}: {error}", temp.display()))?;
+    if let Err(error) = fs::rename(&temp, exe) {
+        let _ = fs::remove_file(&temp);
+        return Err(format!("{}: {error}", exe.display()));
     }
     Ok(())
 }
 
-fn find_claude_code() -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(home) = std::env::var_os("USERPROFILE") {
-        let h = PathBuf::from(home);
-        candidates.push(h.join(r".local\bin\claude.exe"));
-        candidates.push(h.join(r".claude\local\claude.exe"));
-    }
-    if let Some(appdata) = std::env::var_os("APPDATA") {
-        candidates.push(PathBuf::from(appdata).join(r"npm\claude.cmd"));
-    }
-    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
-        let l = PathBuf::from(local);
-        candidates.push(l.join(r"Programs\claude\claude.exe"));
-        candidates.push(l.join(r"Microsoft\WinGet\Links\claude.exe"));
-    }
-    find_executable(&candidates, &["claude.exe", "claude.cmd"])
+fn legacy_app_was_enabled(app: &str) -> bool {
+    let marker = crate::dns_forwarder::log_dir().join("paid-proxy-enabled");
+    let Ok(text) = fs::read_to_string(marker) else {
+        return false;
+    };
+    let Ok(value) = serde_json::from_str::<serde_json::Value>(&text) else {
+        return false;
+    };
+    value
+        .get("apps")
+        .and_then(serde_json::Value::as_array)
+        .is_some_and(|apps| apps.iter().any(|id| id.as_str() == Some(app)))
 }
 
-fn claude_msix_exe() -> Result<PathBuf, String> {
-    let script = format!(
-        r#"
-$ErrorActionPreference='Stop'
-[Console]::OutputEncoding=[Text.Encoding]::UTF8
-$pkg=Get-AppxPackage -Name Claude | Where-Object {{ $_.PackageFamilyName -eq {} -and $_.InstallLocation }} | Select-Object -First 1
-if ($pkg) {{
-    $entry=(Get-AppxPackageManifest -Package $pkg).Package.Applications.Application |
-        Where-Object {{ $_.Id -eq 'Claude' -and $_.EntryPoint -eq 'Windows.FullTrustApplication' }} |
-        Select-Object -First 1
-    if ($entry -and $entry.Executable) {{ Join-Path $pkg.InstallLocation $entry.Executable }}
-}}
-"#,
-        quote(CLAUDE_FAMILY)
-    );
-    let output = crate::utils::powershell_within(&script, Duration::from_secs(8))
-        .ok_or("Windows did not respond while searching for Claude Desktop")?;
-    if !output.status.success() {
-        return Err(clean_ps_error(
-            &String::from_utf8_lossy(&output.stderr),
-            output.status,
-        ));
+fn restore_gemini_desktop(was_enabled: bool) -> Result<(), String> {
+    let mut errors = Vec::new();
+    for dir in gemini_app_dirs() {
+        let asar = dir.join(r"resources\app.asar");
+        let entry = crate::asar::read_asar_entry(&asar, "src/main.js");
+        let hook_present = entry
+            .as_deref()
+            .is_some_and(|source| source.starts_with(GEMINI_BOOTSTRAP_START.as_bytes()));
+        if entry.is_some() {
+            if let Err(error) =
+                crate::asar::rewrite_asar_entry(&asar, "src/main.js", strip_gemini_bootstrap)
+            {
+                errors.push(format!("{}: {error}", asar.display()));
+                continue;
+            }
+        }
+        // A disabled fuse alone is not enough evidence that we own it: honor
+        // it only when the old app marker or our exact ASAR hook confirms this
+        // product changed the installation.
+        if was_enabled || hook_present {
+            if let Err(error) = restore_gemini_fuse(&dir.join("Gemini.exe")) {
+                errors.push(error);
+            }
+        }
     }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let exe = PathBuf::from(stdout.trim());
-    if !exe.is_absolute() || !exe.is_file() {
-        return Err("Installed Claude Desktop MSIX package was not found".into());
-    }
-    Ok(exe)
+    collect_errors(errors)
 }
 
-const CLAUDE_MACHINE_POLICY: &str = r"
-$key = $machine.OpenSubKey('SOFTWARE\Policies\Claude')
-$managed = $key -and ($key.ValueCount -gt 0)
-";
-
-const CLAUDE_POLICY_ROOTS: &str = "
-$machine = [Microsoft.Win32.Registry]::LocalMachine
-$user = [Microsoft.Win32.Registry]::CurrentUser
-";
-
-const CLAUDE_PROXY_POLICY: &str = r#"
-$path = 'SOFTWARE\Policies\Claude'
+/// Restores Claude Desktop's managed policy only if its current value still
+/// matches the ownership marker written by the retired feature.
+fn remove_claude_desktop_policy() -> Result<(), String> {
+    const SCRIPT: &str = r#"
+$roots = @([Microsoft.Win32.Registry]::CurrentUser, [Microsoft.Win32.Registry]::LocalMachine)
+$policyPath = 'SOFTWARE\Policies\Claude'
 $statePath = 'SOFTWARE\AI Unlocker\Claude Proxy'
 $name = 'egressProxyUrl'
-$pac = 'egressProxyPacUrl'
 $mark = 'ManagedUrl'
-if ($mode -eq 'remove') {
-    foreach ($hive in @($user, $machine)) {
-        $state = $hive.OpenSubKey($statePath)
-        if (!$state -or !$state.GetValue($mark)) { continue }
-        $owned = $state.GetValue($mark)
-        $policy = $hive.OpenSubKey($path)
-        if ($policy -and $policy.GetValue($name) -ceq $owned) {
-            $hive.OpenSubKey($path, $true).DeleteValue($name)
-        }
-        $hive.OpenSubKey($statePath, $true).DeleteValue($mark)
+foreach ($hive in $roots) {
+    $state = $hive.OpenSubKey($statePath)
+    if (!$state) { continue }
+    $owned = $state.GetValue($mark)
+    $state.Dispose()
+    if (!$owned) { continue }
+    $policy = $hive.OpenSubKey($policyPath)
+    $current = if ($policy) { $policy.GetValue($name) }
+    if ($policy) { $policy.Dispose() }
+    if ($current -ceq $owned) {
+        $writable = $hive.OpenSubKey($policyPath, $true)
+        if ($writable) { $writable.DeleteValue($name, $false); $writable.Dispose() }
     }
-    return
-}
-$hive = if ($managed) { $machine } else { $user }
-$policy = $hive.OpenSubKey($path)
-$state = $hive.OpenSubKey($statePath)
-$hasUrl = $policy -and ($policy.GetValueNames() -contains $name)
-$current = if ($hasUrl) { $policy.GetValue($name) }
-$owned = if ($state) { $state.GetValue($mark) }
-if ($policy -and ($policy.GetValueNames() -contains $pac)) {
-    throw 'Claude Desktop already has a managed PAC policy.'
-}
-if ($hasUrl -and (!$owned -or $current -cne $owned)) {
-    throw 'Claude Desktop already has a managed proxy policy.'
-}
-if ($mode -eq 'check') { return }
-$policy = $hive.CreateSubKey($path)
-$state = $hive.CreateSubKey($statePath)
-$policy.SetValue($name, $url, [Microsoft.Win32.RegistryValueKind]::String)
-try {
-    $state.SetValue($mark, $url, [Microsoft.Win32.RegistryValueKind]::String)
-    if ($policy.GetValue($name) -cne $url -or $state.GetValue($mark) -cne $url) {
-        throw 'Claude Desktop PAID policy failed verification.'
-    }
-} catch {
-    if ($policy.GetValue($name) -ceq $url) {
-        if ($hasUrl) { $policy.SetValue($name, $current, [Microsoft.Win32.RegistryValueKind]::String) }
-        else { $policy.DeleteValue($name) }
-    }
-    if ($state.GetValue($mark) -ceq $url) {
-        if ($owned) { $state.SetValue($mark, $owned, [Microsoft.Win32.RegistryValueKind]::String) }
-        else { $state.DeleteValue($mark) }
-    }
-    throw
+    $writableState = $hive.OpenSubKey($statePath, $true)
+    if ($writableState) { $writableState.DeleteValue($mark, $false); $writableState.Dispose() }
 }
 "#;
-
-fn claude_proxy_policy(mode: &str, url: &str) -> Result<(), String> {
-    ps(&format!(
-        "$mode={}; $url={};\n{CLAUDE_POLICY_ROOTS}\n{CLAUDE_MACHINE_POLICY}\n{CLAUDE_PROXY_POLICY}",
-        quote(mode),
-        quote(url)
-    ))
+    run_powershell(SCRIPT, Duration::from_secs(20))
 }
 
-fn verify_paid_listener(port: u16) -> Result<(), String> {
-    let relay = crate::background::installed_exe();
-    let address = std::net::SocketAddr::from(([127, 0, 0, 1], port));
-    let known = crate::portcheck::listener_path(address)
-        .is_some_and(|actual| actual.as_os_str().eq_ignore_ascii_case(relay.as_os_str()));
-    if !known {
-        return Err(
-            "Windows could not verify that the PAID port is owned by the AI Unlocker service."
-                .into(),
-        );
-    }
-    Ok(())
-}
-
-const CODEX_NETWORK_EXES: &[&str] = &[
-    "codex.exe",
-    "codex-exec-server.exe",
-    "codex-code-mode-host.exe",
-    "codex-voice-host.exe",
-];
-
-fn is_codex_network_exe_name(name: &std::ffi::OsStr) -> bool {
-    let Some(name) = name.to_str() else {
-        return false;
-    };
-    CODEX_NETWORK_EXES
-        .iter()
-        .any(|candidate| name.eq_ignore_ascii_case(candidate))
-}
-
-fn strip_extended_prefix(path: &Path) -> String {
-    let raw = path.to_string_lossy();
-    let trimmed = raw
-        .strip_prefix(r"\\?\UNC\")
-        .map(|tail| format!(r"\\{tail}"))
-        .unwrap_or_else(|| raw.strip_prefix(r"\\?\").unwrap_or(&raw).to_string());
-    trimmed.replace('/', "\\").to_ascii_lowercase()
-}
-
-fn canonical_dedup_key(path: &Path) -> String {
-    let resolved = fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
-    strip_extended_prefix(&resolved)
-}
-
-fn collect_codex_network_exes(root: &Path, out: &mut Vec<PathBuf>, recurse: bool) {
-    use std::os::windows::fs::MetadataExt;
-    const REPARSE_POINT: u32 = 0x400;
-    let Ok(entries) = fs::read_dir(root) else {
-        return;
-    };
-    for entry in entries.flatten() {
-        let Ok(kind) = entry.file_type() else {
-            continue;
-        };
-        let path = entry.path();
-        if kind.is_dir() {
-            if recurse
-                && entry
-                    .metadata()
-                    .is_ok_and(|meta| meta.file_attributes() & REPARSE_POINT == 0)
-            {
-                collect_codex_network_exes(&path, out, true);
-            }
-        } else if kind.is_file() && is_codex_network_exe_name(&entry.file_name()) {
-            out.push(path);
-        }
-    }
-}
-
-fn is_windowsapps_codex_path(path: &Path) -> bool {
-    let lower = strip_extended_prefix(path).to_ascii_lowercase();
-    lower.contains(r"\windowsapps\openai.codex_")
-}
-
-fn find_codex_cli_in(
-    local_appdata: Option<&Path>,
-    appdata: Option<&Path>,
-    userprofile: Option<&Path>,
-    path_var: Option<&std::ffi::OsStr>,
-) -> Option<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(local) = local_appdata {
-        candidates.push(local.join(r"Programs\OpenAI\Codex\bin\codex.exe"));
-    }
-    if let Some(home) = userprofile {
-        candidates.push(home.join(r".codex\packages\standalone\current\bin\codex.exe"));
-        candidates.push(home.join(r".codex\packages\app-server-daemon\current\bin\codex.exe"));
-    }
-    if let Some(found) = candidates.iter().find(|p| p.is_file()) {
-        return Some(found.clone());
-    }
-    if let Some(found) = codex_cli_targets_in(local_appdata, userprofile)
-        .into_iter()
-        .find(|p| {
-            p.file_name()
-                .is_some_and(|n| n.eq_ignore_ascii_case("codex.exe"))
-                && p.is_file()
-        })
-    {
-        return Some(found);
-    }
-    let mut extra = Vec::new();
-    if let Some(local) = local_appdata {
-        extra.push(local.join(r"Microsoft\WinGet\Links\codex.exe"));
-    }
-    if let Some(home) = userprofile {
-        extra.push(home.join(r"scoop\shims\codex.exe"));
-        extra.push(home.join(r".local\bin\codex.exe"));
-        extra.push(home.join(r".cargo\bin\codex.exe"));
-    }
-    if let Some(ad) = appdata {
-        extra.push(ad.join(r"npm\codex.cmd"));
-        extra.push(ad.join(r"npm\codex.exe"));
-    }
-    if let Some(found) = extra.iter().find(|p| p.is_file()) {
-        return Some(found.clone());
-    }
-    if let Some(path_var) = path_var {
-        for dir in std::env::split_paths(path_var) {
-            for name in ["codex.exe", "codex.cmd"] {
-                let candidate = dir.join(name);
-                if candidate.is_file() && !is_windowsapps_codex_path(&candidate) {
-                    return Some(candidate);
-                }
-            }
-        }
-    }
-    None
-}
-
-pub fn codex_cli_path() -> Option<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
-    let path_var = std::env::var_os("PATH");
-    find_codex_cli_in(
-        local.as_deref(),
-        appdata.as_deref(),
-        home.as_deref(),
-        path_var.as_deref(),
-    )
-}
-
-fn codex_cli_targets_in(local_appdata: Option<&Path>, userprofile: Option<&Path>) -> Vec<PathBuf> {
-    let mut candidates = Vec::new();
-    if let Some(local) = local_appdata {
-        collect_codex_network_exes(
-            &local.join(r"Programs\OpenAI\Codex\bin"),
-            &mut candidates,
-            false,
-        );
-    }
-    if let Some(home) = userprofile {
-        let packages = home.join(r".codex\packages");
-        for package in ["standalone", "app-server-daemon"] {
-            let pkg_root = packages.join(package);
-            collect_codex_network_exes(&pkg_root.join("releases"), &mut candidates, true);
-            collect_codex_network_exes(&pkg_root.join(r"current\bin"), &mut candidates, false);
-            collect_codex_network_exes(
-                &pkg_root.join(r"current\codex-resources\voice\bin"),
-                &mut candidates,
-                false,
-            );
-        }
-    }
-    dedup_paths_canonical(candidates)
-}
-
-fn dedup_paths_canonical(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut keyed: Vec<(String, PathBuf)> = paths
-        .into_iter()
-        .map(|path| (canonical_dedup_key(&path), path))
-        .collect();
-    keyed.sort_by(|left, right| left.0.cmp(&right.0).then_with(|| left.1.cmp(&right.1)));
-    keyed.dedup_by(|left, right| left.0 == right.0);
-    keyed.into_iter().map(|(_, path)| path).collect()
-}
-
-pub fn codex_cli_targets() -> Vec<PathBuf> {
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
-    let mut targets = codex_cli_targets_in(local.as_deref(), home.as_deref());
-    if let Some(ad) = appdata.as_deref() {
-        collect_codex_network_exes(&ad.join(r"npm\node_modules\@openai"), &mut targets, true);
-    }
-    if let Some(cli) = codex_cli_path()
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")) && p.is_file())
-    {
-        targets.push(cli);
-    }
-    dedup_paths_canonical(targets)
-}
-
-fn is_codex_cli_image_in(
-    image: &Path,
-    local_appdata: Option<&Path>,
-    userprofile: Option<&Path>,
-) -> bool {
-    let Some(name) = image.file_name() else {
-        return false;
-    };
-    if !is_codex_network_exe_name(name) {
-        return false;
-    }
-    let mut roots = Vec::new();
-    if let Some(local) = local_appdata {
-        roots.push(local.join(r"Programs\OpenAI\Codex\bin"));
-    }
-    if let Some(home) = userprofile {
-        roots.push(home.join(r".codex\packages\standalone"));
-        roots.push(home.join(r".codex\packages\app-server-daemon"));
-    }
-    let norm_roots: Vec<String> = roots
-        .iter()
-        .flat_map(|root| {
-            let mut items = vec![format!(
-                "{}\\",
-                strip_extended_prefix(root).trim_end_matches('\\')
-            )];
-            if let Ok(canon) = fs::canonicalize(root) {
-                items.push(format!(
-                    "{}\\",
-                    strip_extended_prefix(&canon).trim_end_matches('\\')
-                ));
-            }
-            items
-        })
-        .collect();
-    let direct = strip_extended_prefix(image);
-    let canonical = canonical_dedup_key(image);
-    norm_roots
-        .iter()
-        .any(|prefix| direct.starts_with(prefix) || canonical.starts_with(prefix))
-}
-
-pub fn is_codex_cli_image(image: &Path) -> bool {
-    let local = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    let appdata = std::env::var_os("APPDATA").map(PathBuf::from);
-    let home = std::env::var_os("USERPROFILE").map(PathBuf::from);
-    if is_codex_cli_image_in(image, local.as_deref(), home.as_deref()) {
-        return true;
-    }
-    let Some(name) = image.file_name() else {
-        return false;
-    };
-    if !is_codex_network_exe_name(name) || is_windowsapps_codex_path(image) {
-        return false;
-    }
-    let canonical = canonical_dedup_key(image);
-    if let Some(ad) = appdata.as_deref() {
-        let npm_root = ad.join(r"npm\node_modules\@openai");
-        let npm_prefix = format!(
-            "{}\\",
-            strip_extended_prefix(&npm_root).trim_end_matches('\\')
-        );
-        if canonical.starts_with(&npm_prefix) {
-            return true;
-        }
-    }
-    if let Some(cli_dir) = codex_cli_path()
-        .filter(|p| p.extension().is_some_and(|e| e.eq_ignore_ascii_case("exe")))
-        .and_then(|p| p.parent().map(Path::to_path_buf))
-    {
-        let prefix = format!(
-            "{}\\",
-            strip_extended_prefix(&cli_dir).trim_end_matches('\\')
-        );
-        if canonical.starts_with(&prefix) {
-            return true;
-        }
-    }
-    false
-}
-
-fn stop_codex_daemon_best_effort() {
-    let Some(cli) = codex_cli_path().filter(|path| path.is_file()) else {
-        return;
-    };
-    let Some(home) = std::env::var_os("USERPROFILE") else {
-        return;
-    };
-    let pid_file = PathBuf::from(home).join(r".codex\app-server-daemon\daemon.pid");
-    if !pid_file.is_file() {
-        return;
-    }
-    let mut cmd = std::process::Command::new(&cli);
-    cmd.args(["app-server", "daemon", "stop"]);
-    let _ = crate::utils::bounded_output(crate::utils::no_window(&mut cmd), Duration::from_secs(5));
-}
-
-fn configure_codex_cli(enabled: bool) -> Result<(), String> {
-    let mode = if enabled { "set" } else { "remove" };
-    ps(&format!(
-        "& {{\n{}\n}} -Mode {}",
-        include_str!("paid_codex.ps1").trim_start_matches('\u{feff}'),
-        quote(mode)
-    ))?;
-    stop_codex_daemon_best_effort();
-    Ok(())
-}
-
-fn find_executable(candidates: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
-    if let Some(found) = candidates.iter().find(|p| p.is_file()) {
-        return Some(found.clone());
-    }
-    let path_var = std::env::var_os("PATH")?;
-    for dir in std::env::split_paths(&path_var) {
-        for name in names {
-            let candidate = dir.join(name);
-            if candidate.is_file() {
-                return Some(candidate);
-            }
-        }
-    }
-    None
-}
-
-#[derive(Default)]
-struct MsixPackages {
-    claude: Option<String>,
-    chatgpt: Option<String>,
-}
-
-fn discover_msix_packages() -> MsixPackages {
-    let mut cmd = std::process::Command::new("reg");
-    cmd.args([
-        "query",
-        r"HKCU\Software\Classes\Local Settings\Software\Microsoft\Windows\CurrentVersion\AppModel\Repository\Packages",
-    ]);
-    let Some(output) =
-        crate::utils::bounded_output(crate::utils::no_window(&mut cmd), Duration::from_secs(5))
-    else {
-        return MsixPackages::default();
-    };
-    if !output.status.success() {
-        return MsixPackages::default();
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut out = MsixPackages::default();
-    for line in stdout.lines() {
-        let Some(pkg) = line.trim().rsplit('\\').next() else {
-            continue;
-        };
-        if out.claude.is_none() && pkg.starts_with("Claude_") && pkg.ends_with("__pzs8sxrjxfjjc") {
-            out.claude = Some(pkg.to_string());
-        } else if out.chatgpt.is_none()
-            && (pkg.starts_with("OpenAI.Codex_") || pkg.starts_with("OpenAI.ChatGPT"))
-        {
-            out.chatgpt = Some(pkg.to_string());
-        }
-    }
-    out
-}
-
-fn build_running_script(apps: &[PaidApp], ide_exes: &[PathBuf]) -> String {
-    let mut names: Vec<&'static str> = Vec::new();
-    let mut push_name = |name: &'static str| {
-        if !names.contains(&name) {
-            names.push(name);
-        }
-    };
-    for &app in apps {
-        match app {
-            PaidApp::AntigravityDesktop => push_name("Antigravity.exe"),
-            PaidApp::AntigravityIde => {
-                push_name("Antigravity IDE.exe");
-                push_name("Antigravity.exe");
-            }
-            PaidApp::AntigravityCli | PaidApp::AntigravityVscode => push_name("agy.exe"),
-            PaidApp::ClaudeCode | PaidApp::ClaudeDesktop => push_name("claude.exe"),
-            PaidApp::CodexCli => {
-                for name in CODEX_NETWORK_EXES {
-                    push_name(name);
-                }
-            }
-            PaidApp::ChatGptDesktop => {
-                push_name("ChatGPT.exe");
-                push_name("codex.exe");
-            }
-            PaidApp::GeminiDesktop => push_name("Gemini.exe"),
-        }
-    }
-    let filter = names
-        .iter()
-        .map(|name| format!("Name={}", quote(name)))
-        .collect::<Vec<_>>()
-        .join(" OR ");
-    let ide_paths = ide_exes
-        .iter()
-        .map(|path| quote(&path.to_string_lossy()))
-        .collect::<Vec<_>>()
-        .join(",");
-    let mut checks = Vec::new();
-    for &app in apps {
-        let id = quote(app.id());
-        let check = match app {
-            PaidApp::AntigravityDesktop => {
-                format!(
-                    "if ($procs | Where-Object {{ $_.Name -ieq 'Antigravity.exe' -and ($idePaths -notcontains $_.ExecutablePath) }}) {{ Write-Output {id} }}"
-                )
-            }
-            PaidApp::AntigravityIde => {
-                format!(
-                    "if ($procs | Where-Object {{ ($idePaths -contains $_.ExecutablePath) -or ($_.Name -ieq 'Antigravity IDE.exe') }}) {{ Write-Output {id} }}"
-                )
-            }
-            PaidApp::AntigravityCli => {
-                format!(
-                    "if ($procs | Where-Object {{ $_.Name -ieq 'agy.exe' -and ($_.ExecutablePath -notlike '*\\.gemini\\bin\\*') }}) {{ Write-Output {id} }}"
-                )
-            }
-            PaidApp::AntigravityVscode => {
-                format!(
-                    "if ($procs | Where-Object {{ $_.Name -ieq 'agy.exe' -and ($_.ExecutablePath -like '*\\.gemini\\bin\\*') }}) {{ Write-Output {id} }}"
-                )
-            }
-            PaidApp::ClaudeCode => {
-                format!(
-                    "if ($procs | Where-Object {{ $_.Name -ieq 'claude.exe' -and $_.ExecutablePath -and ($_.ExecutablePath -notlike '*\\WindowsApps\\*') -and ($_.ExecutablePath -notlike '*\\AnthropicClaude\\*') }}) {{ Write-Output {id} }}"
-                )
-            }
-            PaidApp::ClaudeDesktop => {
-                format!(
-                    "if ($procs | Where-Object {{ $_.Name -ieq 'Claude.exe' -and (-not $_.ExecutablePath -or $_.ExecutablePath -like '*\\WindowsApps\\*' -or $_.ExecutablePath -like '*\\AnthropicClaude\\*') }}) {{ Write-Output {id} }}"
-                )
-            }
-            PaidApp::CodexCli => {
-                format!(
-                    "if ($procs | Where-Object {{ ($_.Name -ieq 'codex.exe' -or $_.Name -ieq 'codex-exec-server.exe' -or $_.Name -ieq 'codex-code-mode-host.exe' -or $_.Name -ieq 'codex-voice-host.exe') -and ($_.ExecutablePath -notlike '*\\WindowsApps\\*') }}) {{ Write-Output {id} }}"
-                )
-            }
-            PaidApp::ChatGptDesktop => {
-                format!(
-                    "if ($procs | Where-Object {{ $_.Name -ieq 'ChatGPT.exe' -or ($_.Name -ieq 'codex.exe' -and $_.ExecutablePath -like '*\\WindowsApps\\*') }}) {{ Write-Output {id} }}"
-                )
-            }
-            PaidApp::GeminiDesktop => {
-                format!(
-                    "if ($procs | Where-Object {{ $_.Name -ieq 'Gemini.exe' }}) {{ Write-Output {id} }}"
-                )
-            }
-        };
-        checks.push(check);
-    }
-    format!(
-        "$ErrorActionPreference='Stop'; $idePaths=@({ide_paths}); $procs=@(Get-CimInstance Win32_Process -Filter {filter}); {checks}",
-        filter = quote(&filter),
-        checks = checks.join("; "),
-    )
-}
-
-pub fn running_for(apps: &[PaidApp]) -> Result<Vec<&'static str>, String> {
-    if apps.is_empty() {
-        return Ok(Vec::new());
-    }
-    let ide_exes: Vec<PathBuf> = if apps.contains(&PaidApp::AntigravityIde) {
-        installations().into_iter().map(|ide| ide.exe).collect()
-    } else {
-        Vec::new()
-    };
-    let script = build_running_script(apps, &ide_exes);
-    let output = crate::utils::powershell(&script)
-        .ok_or("Windows did not respond while checking for open IDEs")?;
-    if !output.status.success() {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        crate::dns_forwarder::log_proxy(&format!(
-            "running check failed ({}): {}",
-            output.status, stderr
-        ));
-        return Err("Could not check which IDEs are open".into());
-    }
-    let stdout = String::from_utf8_lossy(&output.stdout);
-    let mut labels = Vec::new();
-    for line in stdout.lines() {
-        if let Some(app) = PaidApp::from_id(line) {
-            let label = app.label();
-            if !labels.contains(&label) {
-                labels.push(label);
-            }
-        }
-    }
-    Ok(labels)
-}
-
-fn is_standalone_codex_cli_exe_in(path: &Path, local_appdata: Option<&Path>) -> bool {
-    let Some(expected) = local_appdata.map(|l| l.join(r"Programs\OpenAI\Codex\bin\codex.exe"))
-    else {
-        return false;
-    };
-    strip_extended_prefix(path) == strip_extended_prefix(&expected)
-}
-
-fn is_standalone_claude_code_exe(path: &Path) -> bool {
-    let Some(name) = path.file_name().and_then(|n| n.to_str()) else {
-        return false;
-    };
-    if !name.eq_ignore_ascii_case("claude.exe") {
-        return false;
-    }
-    let norm = strip_extended_prefix(path).to_ascii_lowercase();
-    !norm.contains("\\windowsapps\\")
-        && !norm.contains("\\anthropicclaude\\")
-        && !norm.contains("\\appdata\\roaming\\claude\\")
-}
-
-fn is_desktop_language_server(image: &Path) -> bool {
-    let Some(name) = image.file_name().and_then(|name| name.to_str()) else {
-        return false;
-    };
-    let Some(parent) = image.parent() else {
-        return false;
-    };
-    let name = name.to_ascii_lowercase();
-    name.starts_with("language_server")
-        && name.ends_with(".exe")
-        && parent
-            .file_name()
-            .is_some_and(|n| n.eq_ignore_ascii_case("bin"))
-        && parent
-            .parent()
-            .and_then(Path::file_name)
-            .is_some_and(|n| n.eq_ignore_ascii_case("resources"))
-}
-
-fn env_points_to_port(value: Option<&str>, port: u16) -> bool {
-    let Some(val) = value else {
-        return false;
-    };
-    let expected = crate::proxy::url_at(port);
-    val.trim()
-        .trim_end_matches('/')
-        .eq_ignore_ascii_case(&expected)
-}
-
-fn apps_needing_restart_from(
-    active: &[PaidApp],
-    procs: &[(String, Option<PathBuf>, Vec<u16>)],
-    paid_port: u16,
-    free_port: u16,
-    local_appdata: Option<&Path>,
-) -> Vec<&'static str> {
-    if active.is_empty() {
-        return Vec::new();
-    }
-    let mut need: Vec<&'static str> = Vec::new();
-    let mut mark = |app: PaidApp, image: &str, path_str: &str| {
-        let label = app.label();
-        if !need.contains(&label) {
-            crate::portable_log::write(
-                "paid-restart",
-                &format!("needs_restart app={label} image={image} path={path_str}"),
-            );
-            need.push(label);
-        }
-    };
-
-    for (image, path, block) in procs {
-        let path_str = path
-            .as_ref()
-            .map(|p| p.to_string_lossy().to_ascii_lowercase())
-            .unwrap_or_default();
-        let ag_proxy = crate::stale_env::block_var_value(block, crate::endpoint::PROXY_ENV_VAR);
-        let https_proxy =
-            crate::stale_env::block_var_value(block, crate::endpoint::LEGACY_PROXY_ENV_VAR);
-
-        if active.contains(&PaidApp::AntigravityDesktop)
-            && path.as_deref().is_some_and(is_desktop_language_server)
-            && !env_points_to_port(ag_proxy.as_deref(), paid_port)
-            && !env_points_to_port(ag_proxy.as_deref(), free_port)
-        {
-            mark(PaidApp::AntigravityDesktop, image, &path_str);
-        }
-
-        if active.contains(&PaidApp::AntigravityCli)
-            && image.eq_ignore_ascii_case("agy.exe")
-            && !env_points_to_port(ag_proxy.as_deref(), paid_port)
-            && !env_points_to_port(ag_proxy.as_deref(), free_port)
-        {
-            mark(PaidApp::AntigravityCli, image, &path_str);
-        }
-
-        if active.contains(&PaidApp::AntigravityVscode)
-            && image.to_ascii_lowercase().starts_with("language_server")
-            && (path_str.contains("\\.vscode\\") || path_str.contains("\\microsoft vs code\\"))
-            && !env_points_to_port(ag_proxy.as_deref(), paid_port)
-        {
-            mark(PaidApp::AntigravityVscode, image, &path_str);
-        }
-
-        if active.contains(&PaidApp::ClaudeCode)
-            && path.as_deref().is_some_and(is_standalone_claude_code_exe)
-            && !env_points_to_port(https_proxy.as_deref(), paid_port)
-        {
-            mark(PaidApp::ClaudeCode, image, &path_str);
-        }
-
-        if active.contains(&PaidApp::CodexCli)
-            && path
-                .as_deref()
-                .is_some_and(|p| is_standalone_codex_cli_exe_in(p, local_appdata))
-            && !env_points_to_port(https_proxy.as_deref(), paid_port)
-        {
-            mark(PaidApp::CodexCli, image, &path_str);
-        }
-    }
-    need
-}
-
-pub fn paid_apps_needing_restart() -> Vec<&'static str> {
-    let active = crate::paid::active_apps();
-    if active.is_empty() {
-        return Vec::new();
-    }
-    let procs: Vec<(String, Option<PathBuf>, Vec<u16>)> =
-        crate::stale_env::running_processes_with_env()
-            .into_iter()
-            .map(|(_, image, path, block)| (image, path, block))
-            .collect();
-    let local_appdata = std::env::var_os("LOCALAPPDATA").map(PathBuf::from);
-    apps_needing_restart_from(
-        &active,
-        &procs,
-        crate::proxy::paid_port(),
-        crate::proxy::port(),
-        local_appdata.as_deref(),
-    )
-}
-
-fn require_admin() -> Result<(), String> {
-    if !crate::utils::is_admin() {
-        Err("Restart AI Unlocker as an administrator to apply Windows rules".into())
-    } else {
-        Ok(())
-    }
-}
-
-fn remove_firewall_rules() -> Result<(), String> {
-    ps(&format!(
-        r#"
-$rules=@(Get-NetFirewallRule -PolicyStore PersistentStore -Group {} -ErrorAction SilentlyContinue)
-foreach ($rule in $rules) {{ $rule | Remove-NetFirewallRule }}
-"#,
-        quote(GROUP)
-    ))
-}
-
-fn claude_settings_path() -> Option<PathBuf> {
-    let home = std::env::var_os("USERPROFILE")?;
-    Some(PathBuf::from(home).join(r".claude\settings.json"))
-}
-
-fn claude_backup_path() -> PathBuf {
-    crate::dns_forwarder::log_dir().join("paid-claude-backup.json")
-}
-
-#[derive(serde::Serialize, serde::Deserialize, Default)]
+#[derive(Default, serde::Deserialize)]
 struct ClaudeProxyBackup {
     http_proxy: Option<String>,
     https_proxy: Option<String>,
     no_proxy: Option<String>,
 }
 
-fn enable_claude_code(proxy_url: &str) -> Result<(), String> {
-    let Some(path) = claude_settings_path() else {
-        return Err("Claude Code user profile was not found".into());
-    };
-    enable_claude_code_at(&path, &claude_backup_path(), proxy_url)
+fn claude_settings_path() -> Option<PathBuf> {
+    std::env::var_os("USERPROFILE")
+        .map(PathBuf::from)
+        .map(|home| home.join(r".claude\settings.json"))
 }
 
-fn enable_claude_code_at(
-    settings_path: &Path,
-    backup_path: &Path,
-    proxy_url: &str,
-) -> Result<(), String> {
-    let mut root: serde_json::Value = match fs::read_to_string(settings_path) {
-        Ok(text) if !text.trim().is_empty() => serde_json::from_str(&text)
-            .map_err(|error| format!("Could not read {}: {error}", settings_path.display()))?,
-        Ok(_) => serde_json::json!({}),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => serde_json::json!({}),
-        Err(err) => return Err(format!("{}: {err}", settings_path.display())),
-    };
-    let root_obj = root
-        .as_object_mut()
-        .ok_or_else(|| format!("{} must contain a JSON object", settings_path.display()))?;
-    if !root_obj.contains_key("env") {
-        root_obj.insert("env".into(), serde_json::json!({}));
-    }
-    let env_obj = root_obj
-        .get_mut("env")
-        .and_then(serde_json::Value::as_object_mut)
-        .ok_or_else(|| {
-            format!(
-                "The env field in {} is not an object",
-                settings_path.display()
-            )
-        })?;
-
-    if !backup_path.exists() {
-        let backup = ClaudeProxyBackup {
-            http_proxy: env_obj
-                .get("HTTP_PROXY")
-                .and_then(serde_json::Value::as_str)
-                .map(ToOwned::to_owned),
-            https_proxy: env_obj
-                .get("HTTPS_PROXY")
-                .and_then(serde_json::Value::as_str)
-                .map(ToOwned::to_owned),
-            no_proxy: env_obj
-                .get("NO_PROXY")
-                .and_then(serde_json::Value::as_str)
-                .map(ToOwned::to_owned),
-        };
-        if let Some(parent) = backup_path.parent() {
-            fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-        }
-        let encoded = serde_json::to_string_pretty(&backup).map_err(|error| error.to_string())?;
-        crate::patch_ide::write_atomic(backup_path, &encoded).map_err(|error| error.to_string())?;
-    }
-
-    env_obj.insert("HTTP_PROXY".into(), serde_json::json!(proxy_url));
-    env_obj.insert("HTTPS_PROXY".into(), serde_json::json!(proxy_url));
-    env_obj.insert(
-        "NO_PROXY".into(),
-        serde_json::json!("localhost,127.0.0.1,::1"),
-    );
-
-    if let Some(parent) = settings_path.parent() {
-        fs::create_dir_all(parent).map_err(|error| error.to_string())?;
-    }
-    let output = serde_json::to_string_pretty(&root).map_err(|error| error.to_string())?;
-    crate::patch_ide::write_atomic(settings_path, &output)
-        .map_err(|error| format!("{}: {error}", settings_path.display()))
+fn claude_backup_path() -> PathBuf {
+    crate::dns_forwarder::log_dir().join("paid-claude-backup.json")
 }
 
-fn disable_claude_code() -> Result<(), String> {
-    let Some(path) = claude_settings_path() else {
-        return Ok(());
+fn restore_claude_code() -> Result<(), String> {
+    let backup_path = claude_backup_path();
+    let Some(settings_path) = claude_settings_path() else {
+        return remove_file_if_exists(&backup_path);
     };
-    disable_claude_code_at(&path, &claude_backup_path())
-}
-
-fn disable_claude_code_at(settings_path: &Path, backup_path: &Path) -> Result<(), String> {
     if !settings_path.exists() {
-        let _ = fs::remove_file(backup_path);
-        return Ok(());
+        return remove_file_if_exists(&backup_path);
     }
-    let text = fs::read_to_string(settings_path)
+    let text = fs::read_to_string(&settings_path)
         .map_err(|error| format!("{}: {error}", settings_path.display()))?;
     let mut root: serde_json::Value = serde_json::from_str(&text)
         .map_err(|error| format!("{}: {error}", settings_path.display()))?;
-    let Some(env_obj) = root
+    let Some(env) = root
         .as_object_mut()
-        .and_then(|obj| obj.get_mut("env"))
+        .and_then(|object| object.get_mut("env"))
         .and_then(serde_json::Value::as_object_mut)
     else {
-        let _ = fs::remove_file(backup_path);
-        return Ok(());
+        return remove_file_if_exists(&backup_path);
     };
 
-    let mut changed = false;
-    if backup_path.exists() {
-        let backup_raw = fs::read_to_string(backup_path).map_err(|error| error.to_string())?;
-        let backup: ClaudeProxyBackup =
-            serde_json::from_str(&backup_raw).map_err(|error| error.to_string())?;
-        for (key, value) in [
-            ("HTTP_PROXY", backup.http_proxy),
-            ("HTTPS_PROXY", backup.https_proxy),
-            ("NO_PROXY", backup.no_proxy),
-        ] {
-            match value {
-                Some(prev) => {
-                    env_obj.insert(key.into(), serde_json::json!(prev));
-                    changed = true;
-                }
-                None => {
-                    if env_obj.remove(key).is_some() {
-                        changed = true;
-                    }
-                }
-            }
-        }
-        fs::remove_file(backup_path).map_err(|error| error.to_string())?;
-    } else {
-        let paid_urls = crate::proxy::all_paid_urls();
-        let is_paid = |key: &str| {
-            env_obj
-                .get(key)
-                .and_then(serde_json::Value::as_str)
-                .is_some_and(|val| paid_urls.iter().any(|u| val.eq_ignore_ascii_case(u)))
-        };
-        let removed_http = is_paid("HTTP_PROXY");
-        let removed_https = is_paid("HTTPS_PROXY");
-        if removed_http {
-            env_obj.remove("HTTP_PROXY");
-            changed = true;
-        }
-        if removed_https {
-            env_obj.remove("HTTPS_PROXY");
-            changed = true;
-        }
-        if (removed_http || removed_https)
-            && env_obj.get("NO_PROXY").and_then(serde_json::Value::as_str)
-                == Some("localhost,127.0.0.1,::1")
-        {
-            env_obj.remove("NO_PROXY");
-            changed = true;
-        }
-    }
-
-    if changed {
-        let output = serde_json::to_string_pretty(&root).map_err(|error| error.to_string())?;
-        crate::patch_ide::write_atomic(settings_path, &output)
-            .map_err(|error| format!("{}: {error}", settings_path.display()))?;
-    }
-    Ok(())
-}
-
-fn normalize_apps(desired: &[PaidApp]) -> Vec<PaidApp> {
-    PaidApp::ALL
-        .into_iter()
-        .filter(|app| desired.contains(app) && app.paid_implemented())
-        .collect()
-}
-
-fn needs_admin_for(desired: &[PaidApp]) -> bool {
-    !desired.is_empty()
-        || crate::paid::enabled()
-        || policy_file().is_file()
-        || (crate::background::is_running() && crate::background::relay_is_outdated())
-}
-
-fn worker_error_path() -> PathBuf {
-    crate::dns_forwarder::log_dir().join(format!("paid-worker-{}.err", std::process::id()))
-}
-
-fn build_elevated_worker_script(exe: &Path, args: &str) -> String {
-    format!(
-        "try {{ $worker = Start-Process -FilePath {} -ArgumentList {} -Verb RunAs -Wait -PassThru }} \
-         catch [System.ComponentModel.Win32Exception] {{ \
-             if ($_.Exception.NativeErrorCode -eq 1223) {{ [Console]::Error.WriteLine('AIU_UAC_CANCELLED'); exit 1223 }}; \
-             throw \
-         }} \
-         catch {{ \
-             if ($_.Exception.InnerException -is [System.ComponentModel.Win32Exception] -and $_.Exception.InnerException.NativeErrorCode -eq 1223) {{ [Console]::Error.WriteLine('AIU_UAC_CANCELLED'); exit 1223 }}; \
-             throw \
-         }}; \
-         if ($worker.ExitCode -ne 0) {{ [Console]::Error.WriteLine('AIU_WORKER_EXIT:' + $worker.ExitCode); exit $worker.ExitCode }}",
-        quote(&exe.to_string_lossy()),
-        quote(args)
-    )
-}
-
-pub fn transition_apps(desired: &[PaidApp]) -> Result<(), String> {
-    let normalized = normalize_apps(desired);
-    if crate::utils::is_admin() || !needs_admin_for(&normalized) {
-        return apply_apps(&normalized);
-    }
-    let exe = std::env::current_exe().map_err(|error| error.to_string())?;
-    let arg = if normalized.is_empty() {
-        "none".to_string()
-    } else {
-        normalized
-            .iter()
-            .map(|app| app.id())
-            .collect::<Vec<_>>()
-            .join(",")
-    };
-    let err_path = worker_error_path();
-    if let Some(parent) = err_path.parent() {
-        let _ = fs::create_dir_all(parent);
-    }
-    let _ = fs::remove_file(&err_path);
-    let err_arg = err_path.to_string_lossy().replace('"', "");
-    let args = format!("--set-paid-apps {arg} \"{err_arg}\"");
-    let script = build_elevated_worker_script(&exe, &args);
-    let output = crate::utils::powershell_within(
-        &format!("$ErrorActionPreference='Stop'; {script}"),
-        Duration::from_secs(75),
-    );
-    let worker_err = fs::read_to_string(&err_path).ok();
-    let _ = fs::remove_file(&err_path);
-    let output = output.ok_or("Windows did not respond while configuring PAID mode")?;
-    if output.status.success() {
-        return Ok(());
-    }
-    let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-    if output.status.code() == Some(1223) || stderr.contains("AIU_UAC_CANCELLED") {
-        return Err("Administrator privileges are required — the UAC prompt was cancelled.".into());
-    }
-    if let Some(msg) = worker_err
-        .map(|s| s.trim().to_string())
-        .filter(|s| !s.is_empty())
-    {
-        return Err(msg);
-    }
-    crate::dns_forwarder::log_proxy(&format!(
-        "paid powershell failed ({}): {}",
-        output.status, stderr
-    ));
-    Err(clean_ps_error(&stderr, output.status))
-}
-
-fn policy_file() -> PathBuf {
-    crate::dns_forwarder::log_dir().join("paid-wfp-state.json")
-}
-
-fn lock_transition() -> Result<fs::File, String> {
-    let dir = crate::dns_forwarder::log_dir();
-    fs::create_dir_all(&dir).map_err(|error| error.to_string())?;
-    let file = fs::OpenOptions::new()
-        .create(true)
-        .truncate(false)
-        .read(true)
-        .write(true)
-        .open(dir.join("paid-transition.lock"))
-        .map_err(|error| error.to_string())?;
-    file.try_lock().map_err(|error| match error {
-        fs::TryLockError::WouldBlock => "Wait for PAID setup to finish.".into(),
-        fs::TryLockError::Error(error) => error.to_string(),
-    })?;
-    Ok(file)
-}
-
-const POLICY_SCHEMA: u32 = 2;
-
-#[derive(serde::Serialize, serde::Deserialize)]
-struct PolicyState {
-    #[serde(default)]
-    schema: u32,
-    port: u16,
-    apps: Vec<String>,
-    ide_port: Option<u16>,
-}
-
-impl PolicyState {
-    fn current() -> Option<Self> {
-        serde_json::from_str(&fs::read_to_string(policy_file()).ok()?).ok()
-    }
-
-    fn covers(&self, apps: &[PaidApp]) -> bool {
-        self.schema == POLICY_SCHEMA
-            && self.port != 0
-            && self.apps.len() == apps.len()
-            && apps
-                .iter()
-                .all(|app| self.apps.iter().any(|id| id == app.id()))
-    }
-}
-
-pub fn protected_paid_port() -> Option<u16> {
-    PolicyState::current()
-        .map(|state| state.port)
-        .filter(|port| *port != 0)
-}
-
-pub fn kill_switch_configured(apps: &[PaidApp]) -> bool {
-    PolicyState::current()
-        .is_some_and(|state| state.covers(apps) && state.port == crate::proxy::paid_port())
-}
-
-struct StrictTargets {
-    programs: Vec<PathBuf>,
-    desktop_programs: Vec<PathBuf>,
-    packages: Vec<&'static str>,
-    ides: Vec<Ide>,
-    ide_programs: Vec<PathBuf>,
-    hub: Option<crate::paid_ide_hub::Hub>,
-}
-
-impl StrictTargets {
-    fn find(apps: &[PaidApp]) -> Result<Self, String> {
-        let mut targets = Self {
-            programs: Vec::new(),
-            desktop_programs: Vec::new(),
-            packages: Vec::new(),
-            ides: Vec::new(),
-            ide_programs: Vec::new(),
-            hub: None,
-        };
-
-        if apps.contains(&PaidApp::AntigravityIde) {
-            targets.ides = installations();
-            if targets.ides.is_empty() {
-                return Err("No supported Antigravity IDE was found".into());
-            }
-            let settings = crate::paid_ide_hub::settings_path()?;
-            let mut listeners = Vec::new();
-            for ide in &targets.ides {
-                let root = ide
-                    .exe
-                    .parent()
-                    .ok_or("Antigravity IDE directory was not found")?;
-                if crate::endpoint::ide_settings_path(root).as_deref() != Some(settings.as_path()) {
-                    return Err(
-                        "PAID protection supports the standard Antigravity IDE profile".into(),
-                    );
-                }
-                collect_programs(root, &mut targets.ide_programs)
-                    .map_err(|error| error.to_string())?;
-                listeners.push(ide.exe.clone());
-            }
-            let home = std::env::var_os("USERPROFILE").ok_or("Windows profile was not found")?;
-            let agy = PathBuf::from(home).join(r".gemini\bin\agy.exe");
-            if !agy.is_file() {
-                return Err("Antigravity IDE has not installed the agy.exe backend yet. Open the IDE once, then close it.".into());
-            }
-            listeners.push(agy.clone());
-            targets.ide_programs.push(agy);
-            targets
-                .programs
-                .extend(targets.ide_programs.iter().cloned());
-            targets.hub = Some(crate::paid_ide_hub::Hub::find(settings, listeners)?);
-        }
-
-        if apps.iter().any(|app| {
-            matches!(
-                app,
-                PaidApp::AntigravityDesktop | PaidApp::AntigravityCli | PaidApp::AntigravityVscode
+    let backup = if backup_path.is_file() {
+        Some(
+            serde_json::from_slice::<ClaudeProxyBackup>(
+                &fs::read(&backup_path).map_err(|error| error.to_string())?,
             )
-        }) {
-            let mut installs = crate::discover_installs_fast();
-            installs.extend(crate::settings::manual_paths());
-            for (app, label) in [
-                (PaidApp::AntigravityDesktop, "Antigravity 2.0"),
-                (PaidApp::AntigravityCli, "Antigravity CLI"),
-                (PaidApp::AntigravityVscode, "Antigravity for VS Code"),
-            ] {
-                if !apps.contains(&app) {
-                    continue;
-                }
-                let programs: Vec<_> = installs
-                    .iter()
-                    .filter(|path| crate::install_label(path) == label)
-                    .flat_map(|path| crate::patch_binary::binary_targets(path))
-                    .filter(|path| {
-                        path.extension()
-                            .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-                    })
-                    .collect();
-                if programs.is_empty() {
-                    return Err(format!(
-                        "No network components for {label} were found for PAID protection"
-                    ));
-                }
-                if matches!(app, PaidApp::AntigravityDesktop | PaidApp::AntigravityCli) {
-                    targets.desktop_programs.extend(programs.iter().cloned());
-                }
-                targets.programs.extend(programs);
-            }
-        }
-
-        if apps.contains(&PaidApp::ClaudeDesktop) {
-            let exe = claude_msix_exe()?;
-            let root = exe
-                .parent()
-                .ok_or("Claude Desktop directory was not found")?;
-            collect_programs(root, &mut targets.programs).map_err(|error| error.to_string())?;
-            targets.packages.push(CLAUDE_FAMILY);
-        }
-        if apps.contains(&PaidApp::ClaudeCode) {
-            let exe = find_claude_code()
-                .filter(|path| {
-                    path.extension()
-                        .is_some_and(|ext| ext.eq_ignore_ascii_case("exe"))
-                })
-                .ok_or("PAID protection requires a standalone native claude.exe")?;
-            targets.programs.push(exe);
-        }
-        if apps.contains(&PaidApp::CodexCli) {
-            codex_cli_path()
-                .filter(|path| path.is_file())
-                .ok_or("PAID requires a native Windows installation of Codex CLI.")?;
-            targets.programs.extend(codex_cli_targets());
-        }
-        if apps.contains(&PaidApp::GeminiDesktop) {
-            let exe = find_gemini_desktop()
-                .ok_or("Gemini was not found in %LOCALAPPDATA%\\Google\\Gemini")?;
-            let root = exe.parent().ok_or("Gemini directory was not found")?;
-            collect_programs(root, &mut targets.programs).map_err(|error| error.to_string())?;
-        }
-        targets.programs = dedup_paths_canonical(targets.programs);
-        targets.desktop_programs = dedup_paths_canonical(targets.desktop_programs);
-        Ok(targets)
-    }
-
-    fn install(&self, apps: &[PaidApp], port: u16) -> Result<(), String> {
-        verify_paid_listener(port)?;
-        let ipc = if let Some(hub) = &self.hub {
-            hub.verify(port)?;
-            Some(crate::paid_firewall::IdeIpc {
-                port: hub.port,
-                programs: &self.ide_programs,
-                listeners: &hub.listeners,
-            })
-        } else {
-            None
-        };
-        let free_port = crate::proxy::port();
-        let desktop_extra = (!self.desktop_programs.is_empty() && free_port != port).then_some(
-            crate::paid_firewall::DesktopExtraProxy {
-                port: free_port,
-                programs: &self.desktop_programs,
-            },
-        );
-        let state = PolicyState {
-            schema: POLICY_SCHEMA,
-            port,
-            apps: apps.iter().map(|app| app.id().to_string()).collect(),
-            ide_port: self.hub.as_ref().map(|hub| hub.port),
-        };
-        let state = serde_json::to_string(&state).map_err(|error| error.to_string())?;
-        let marker = policy_file();
-        let previous = match fs::read_to_string(&marker) {
-            Ok(text) => Some(text),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => None,
-            Err(error) => return Err(error.to_string()),
-        };
-        crate::patch_ide::write_atomic(&marker, "pending").map_err(|error| error.to_string())?;
-        if let Err(error) = crate::paid_firewall::install(
-            &self.programs,
-            &self.packages,
-            &crate::background::installed_exe(),
-            port,
-            ipc,
-            desktop_extra,
-        ) {
-            let restore = match previous {
-                Some(text) => crate::patch_ide::write_atomic(&marker, &text)
-                    .map_err(|error| error.to_string()),
-                None => remove_file_if_exists(&marker),
-            };
-            return match restore {
-                Ok(()) => Err(error),
-                Err(restore) => Err(format!(
-                    "{error}. Could not restore firewall policy state: {restore}"
-                )),
-            };
-        }
-        verify_paid_listener(port)?;
-        crate::patch_ide::write_atomic(&marker, &state).map_err(|error| error.to_string())
-    }
-}
-
-fn clear_kill_switch() -> Result<(), String> {
-    if crate::utils::is_admin() || policy_file().is_file() {
-        crate::paid_firewall::remove()?;
-        remove_file_if_exists(&policy_file())?;
-    }
-    Ok(())
-}
-
-fn write_apps(apps: &[PaidApp]) -> Result<(), String> {
-    let marker = crate::paid::marker();
-    if apps.is_empty() {
-        return remove_file_if_exists(&marker);
-    }
-    let encoded = crate::paid::format_marker(apps)?;
-    crate::patch_ide::write_atomic(&marker, &encoded).map_err(|error| error.to_string())
-}
-
-fn antigravity_proxy_scope(apps: &[PaidApp]) -> (bool, bool) {
-    (
-        apps.iter().any(|app| app.is_antigravity()),
-        apps.iter().any(|app| {
-            matches!(
-                app,
-                PaidApp::AntigravityDesktop | PaidApp::AntigravityCli | PaidApp::AntigravityVscode
-            )
-        }),
-    )
-}
-
-fn configure_app_proxies(
-    previous: &[PaidApp],
-    apps: &[PaidApp],
-    paid_url: &str,
-    refresh: bool,
-) -> Result<(), String> {
-    let (ag, ag_env) = antigravity_proxy_scope(apps);
-    if antigravity_proxy_scope(previous) != (ag, ag_env) || (refresh && ag) {
-        if ag_env {
-            crate::endpoint::ensure_proxy_env(paid_url)?;
-        } else if ag {
-            crate::endpoint::remove_proxy(&crate::proxy::proxy_url(), "")?;
-        } else {
-            crate::endpoint::remove_paid_proxy_env()?;
-        }
-    }
-    let claude_code = apps.contains(&PaidApp::ClaudeCode);
-    if previous.contains(&PaidApp::ClaudeCode) != claude_code || (refresh && claude_code) {
-        if claude_code {
-            enable_claude_code(paid_url)?;
-        } else {
-            disable_claude_code()?;
-        }
-    }
-    let claude_desktop = apps.contains(&PaidApp::ClaudeDesktop);
-    if previous.contains(&PaidApp::ClaudeDesktop) != claude_desktop || (refresh && claude_desktop) {
-        claude_proxy_policy(if claude_desktop { "set" } else { "remove" }, paid_url)?;
-    }
-    let codex_cli = apps.contains(&PaidApp::CodexCli);
-    if previous.contains(&PaidApp::CodexCli) != codex_cli || (refresh && codex_cli) {
-        configure_codex_cli(codex_cli)?;
-    }
-    let gemini_desktop = apps.contains(&PaidApp::GeminiDesktop);
-    if previous.contains(&PaidApp::GeminiDesktop) != gemini_desktop || (refresh && gemini_desktop) {
-        configure_gemini_desktop(gemini_desktop)?;
-    }
-    Ok(())
-}
-
-fn ensure_antigravity_patched_in(apps: &[PaidApp], installs: &[PathBuf]) -> Result<(), String> {
-    for (app, label) in [
-        (PaidApp::AntigravityDesktop, "Antigravity 2.0"),
-        (PaidApp::AntigravityCli, "Antigravity CLI"),
-        (PaidApp::AntigravityVscode, "Antigravity for VS Code"),
-    ] {
-        if !apps.contains(&app) {
-            continue;
-        }
-        for inst in installs
-            .iter()
-            .filter(|path| crate::install_label(path) == label)
-        {
-            let before = crate::patch_binary::inspect_install(inst);
-            let unpatched = before
-                .files
-                .iter()
-                .any(|(_, state)| *state == crate::patch_binary::FileState::Unpatched);
-            if !unpatched {
-                continue;
-            }
-            let msg = format!(
-                "{label}: found an unpatched component ({}); applying the patch before PAID",
-                inst.display()
-            );
-            crate::portable_log::write("paid", &msg);
-            crate::dns_forwarder::log_proxy(&msg);
-            let summary = crate::patch_binary::patch_all_binaries(inst);
-            let after = crate::patch_binary::inspect_install(inst);
-            if after
-                .files
-                .iter()
-                .any(|(_, state)| *state == crate::patch_binary::FileState::Unpatched)
-            {
-                let detail = summary
-                    .last_error
-                    .as_deref()
-                    .map(|err| format!(" ({err})"))
-                    .unwrap_or_default();
-                return Err(format!(
-                    "Could not patch {label} automatically before enabling PAID{detail}. Close {label} and try again."
-                ));
-            }
-        }
-    }
-    Ok(())
-}
-
-fn ensure_antigravity_patched(apps: &[PaidApp]) -> Result<(), String> {
-    let mut installs = crate::discover_installs_fast();
-    installs.extend(crate::settings::manual_paths());
-    ensure_antigravity_patched_in(apps, &installs)
-}
-
-pub fn apply_apps(desired: &[PaidApp]) -> Result<(), String> {
-    let desired = normalize_apps(desired);
-    if needs_admin_for(&desired) {
-        require_admin()?;
-    }
-    let _transition = lock_transition()?;
-    let previous = crate::paid::active_apps();
-    if !previous.is_empty() {
-        require_admin()?;
-    }
-    let removes = previous.iter().any(|app| !desired.contains(app));
-    let adds = desired.iter().any(|app| !previous.contains(app));
-    if adds {
-        let license = crate::paid::Device::load()?.check()?;
-        if !license.eligible {
-            return Err(license
-                .reason
-                .and_then(crate::paid::LicenseReason::user_message)
-                .unwrap_or("An issued license is required for activation")
-                .into());
-        }
-    }
-    let policy = PolicyState::current();
-    let refresh = policy
-        .as_ref()
-        .is_none_or(|state| !state.covers(&previous) || state.port != crate::proxy::paid_port());
-    let reapply = refresh || (!previous.is_empty() && desired == previous);
-    let had_claude_desktop = previous.contains(&PaidApp::ClaudeDesktop);
-    let want_claude_desktop = desired.contains(&PaidApp::ClaudeDesktop);
-    if want_claude_desktop && (!had_claude_desktop || reapply) {
-        claude_proxy_policy("check", "")?;
-    } else if had_claude_desktop
-        && !want_claude_desktop
-        && !running_for(&[PaidApp::ClaudeDesktop])?.is_empty()
-    {
-        return Err("Quit Claude Desktop from its system tray icon before disabling PAID.".into());
-    }
-
-    let next = (!desired.is_empty())
-        .then(|| StrictTargets::find(&desired))
-        .transpose()?;
-    let hold = if adds && removes {
-        let mut apps = previous.clone();
-        apps.extend(desired.iter().copied());
-        let apps = normalize_apps(&apps);
-        Some((StrictTargets::find(&apps)?, apps))
+            .map_err(|error| error.to_string())?,
+        )
     } else {
         None
     };
-
-    let had_ide = previous.contains(&PaidApp::AntigravityIde);
-    if desired.contains(&PaidApp::AntigravityIde)
-        && !had_ide
-        && !running_for(&[PaidApp::AntigravityIde])?.is_empty()
-    {
-        return Err("Close Antigravity IDE before configuring PAID protection.".into());
-    }
-    let had_gemini = previous.contains(&PaidApp::GeminiDesktop);
-    let want_gemini = desired.contains(&PaidApp::GeminiDesktop);
-    if had_gemini != want_gemini && !running_for(&[PaidApp::GeminiDesktop])?.is_empty() {
-        return Err(if want_gemini {
-            "Close Gemini before configuring PAID protection.".into()
-        } else {
-            "Close Gemini before disabling PAID.".into()
-        });
-    }
-
-    let was_ag = previous.iter().any(|app| app.is_antigravity());
-    let want_ag = desired.iter().any(|app| app.is_antigravity());
-    if !desired.is_empty()
-        && (crate::background::relay_is_outdated()
-            || (!was_ag && want_ag)
-            || verify_paid_listener(crate::proxy::paid_port()).is_err()
-                && !crate::background::is_running())
-    {
-        crate::background::enable()?;
-    }
-    let port = if next.is_some() {
-        crate::proxy::wait_for_our_paid_listener(Duration::from_secs(20))
-            .ok_or("The local PAID proxy did not start")?
-    } else {
-        crate::proxy::paid_port()
+    let retired = crate::endpoint::retired_paid_proxy_urls();
+    let is_retired_proxy = |value: &str| {
+        retired.iter().any(|url| value.eq_ignore_ascii_case(url))
     };
-    ensure_antigravity_patched(&desired)?;
-    if let Some((scope, apps)) = &hold {
-        scope.install(apps, port)?;
-    } else if let Some(scope) = next.as_ref().filter(|_| !removes) {
-        scope.install(&desired, port)?;
-    }
-    let paid_url = crate::proxy::url_at(port);
-
-    let result = (|| {
-        if let Some(targets) = &next {
-            if let Some(hub) = targets.hub.as_ref().filter(|hub| {
-                !had_ide
-                    || reapply
-                    || !hub.configured
-                    || policy.as_ref().and_then(|state| state.ide_port) != Some(hub.port)
-                    || !crate::paid::ide_marker().is_file()
-            }) {
-                hub.configure()?;
-                for ide in &targets.ides {
-                    install_bootstrap(&ide.entry)?;
-                }
-                crate::patch_ide::write_atomic(&crate::paid::ide_marker(), IDE_CONFIGURED)
-                    .map_err(|error| error.to_string())?;
-            }
-        }
-        if want_ag && (!was_ag || reapply) {
-            let mut settings = crate::settings::Settings::load();
-            settings.dns = false;
-            settings.local_proxy = false;
-            settings.group_proxy = false;
-            if !settings.save() {
-                return Err("Could not save Antigravity settings for PAID".into());
-            }
-            crate::dns::remove_dns_nrpt_checked()?;
-            crate::dns::invalidate_cache();
-            crate::dns::flush_client_cache();
-        }
-        configure_app_proxies(&previous, &desired, &paid_url, reapply)?;
-        if had_ide && !desired.contains(&PaidApp::AntigravityIde) {
-            crate::paid_ide_hub::restore()?;
-            remove_file_if_exists(&crate::paid::ide_marker())?;
-        }
-        write_apps(&desired)
-    })();
-    if let Err(error) = result {
-        // Keep the kernel blocks until the previous proxy settings are restored.
-        let restore =
-            configure_app_proxies(&desired, &previous, &paid_url, reapply).and_then(|()| {
-                if previous.is_empty() && !desired.is_empty() {
-                    if desired.contains(&PaidApp::AntigravityIde) {
-                        crate::paid_ide_hub::restore()?;
-                        remove_file_if_exists(&crate::paid::ide_marker())?;
-                    }
-                    clear_kill_switch()
-                } else if adds {
-                    StrictTargets::find(&previous)?.install(&previous, port)
-                } else {
-                    Ok(())
-                }
-            });
-        return match restore {
-            Ok(()) => Err(error),
-            Err(restore) => Err(format!(
-                "{error}. Could not restore application proxy settings: {restore}"
-            )),
+    let managed_proxy_present = ["HTTP_PROXY", "HTTPS_PROXY"].iter().any(|key| {
+        env.get(*key)
+            .and_then(serde_json::Value::as_str)
+            .is_some_and(|value| is_retired_proxy(value))
+    });
+    let mut changed = false;
+    for key in ["HTTP_PROXY", "HTTPS_PROXY", "NO_PROXY"] {
+        let current = env
+            .get(key)
+            .and_then(serde_json::Value::as_str)
+            .map(str::to_owned);
+        let managed = if key == "NO_PROXY" {
+            managed_proxy_present && current.as_deref() == Some("localhost,127.0.0.1,::1")
+        } else {
+            current.as_deref().is_some_and(|value| is_retired_proxy(value))
         };
+        // Restore only the exact values the retired feature wrote. If the user
+        // changed a proxy since then, keep it and discard only our stale backup.
+        if !managed {
+            continue;
+        }
+        let previous = backup.as_ref().and_then(|saved| match key {
+            "HTTP_PROXY" => saved.http_proxy.as_ref(),
+            "HTTPS_PROXY" => saved.https_proxy.as_ref(),
+            "NO_PROXY" => saved.no_proxy.as_ref(),
+            _ => None,
+        });
+        match previous {
+            Some(value) if current.as_deref() != Some(value.as_str()) => {
+                env.insert(key.to_string(), serde_json::Value::String(value.clone()));
+                changed = true;
+            }
+            Some(_) => {}
+            None => changed |= env.remove(key).is_some(),
+        }
     }
+    if changed {
+        let updated = serde_json::to_string_pretty(&root).map_err(|error| error.to_string())?;
+        crate::patch_ide::write_atomic(&settings_path, &updated)
+            .map_err(|error| format!("{}: {error}", settings_path.display()))?;
+    }
+    remove_file_if_exists(&backup_path)
+}
 
-    if let Some(scope) = next.as_ref().filter(|_| removes) {
-        scope.install(&desired, port)?;
-    } else if next.is_none() {
-        clear_kill_switch()?;
+fn restore_ide_bootstraps() -> Result<(), String> {
+    let mut roots = crate::find_all_installs();
+    roots.extend(crate::settings::manual_paths());
+    roots.sort();
+    roots.dedup();
+    let mut errors = Vec::new();
+    for root in roots {
+        if crate::install_label(&root) != "Antigravity IDE" {
+            continue;
+        }
+        let entry = root.join(r"resources\app\out\main.js");
+        if !entry.is_file() {
+            continue;
+        }
+        match fs::read_to_string(&entry) {
+            Ok(source) => {
+                if let Err(error) = remove_bootstrap(&entry, &source) {
+                    errors.push(error);
+                }
+            }
+            Err(error) => errors.push(format!("{}: {error}", entry.display())),
+        }
     }
-    if reapply && (!previous.is_empty() || !desired.is_empty()) {
-        remove_firewall_rules()?;
+    collect_errors(errors)
+}
+
+fn remove_old_firewall_rules() -> Result<(), String> {
+    let group = format!("'{}'", FIREWALL_GROUP.replace('\'', "''"));
+    run_powershell(
+        &format!(
+            "$rules=@(Get-NetFirewallRule -PolicyStore PersistentStore -Group {group} -ErrorAction SilentlyContinue); foreach ($rule in $rules) {{ $rule | Remove-NetFirewallRule }}"
+        ),
+        Duration::from_secs(30),
+    )
+}
+
+fn remove_wfp_policy() -> Result<(), String> {
+    let state_path = crate::dns_forwarder::log_dir().join("paid-wfp-state.json");
+    if crate::utils::is_admin() || state_path.is_file() {
+        crate::paid_firewall::remove()?;
     }
-    Ok(())
+    remove_file_if_exists(&state_path)
 }
 
 fn remove_file_if_exists(path: &Path) -> Result<(), String> {
     match fs::remove_file(path) {
         Ok(()) => Ok(()),
-        Err(err) if err.kind() == io::ErrorKind::NotFound => Ok(()),
-        Err(err) => Err(err.to_string()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(()),
+        Err(error) => Err(format!("{}: {error}", path.display())),
     }
 }
 
-pub fn start() -> Result<(), String> {
-    require_admin()?;
-    let installs = crate::ops::collect_install_rows_fast();
-    let found: Vec<PaidApp> = discover_apps(&installs)
-        .into_iter()
-        .filter(|row| row.found && row.app.paid_implemented())
-        .map(|row| row.app)
-        .collect();
-    if found.is_empty() {
-        return Err("No supported PAID applications were found".into());
+fn collect_errors(errors: Vec<String>) -> Result<(), String> {
+    if errors.is_empty() {
+        Ok(())
+    } else {
+        Err(errors.join("; "))
     }
-    apply_apps(&found)
 }
 
-pub fn disable() -> Result<(), String> {
-    apply_apps(&[])
-}
-
+/// Idempotently reverts user settings and persistent policies from old builds.
 pub fn clean() -> Result<(), String> {
-    let _transition = lock_transition()?;
-    if crate::paid::is_app_active(PaidApp::CodexCli) {
-        configure_codex_cli(false)?;
-    }
-    configure_gemini_desktop(false)?;
-    claude_proxy_policy("remove", "")?;
-    crate::paid_ide_hub::restore()?;
-    clear_kill_switch()?;
-    if crate::utils::is_admin() {
-        remove_firewall_rules()?;
-    }
-    remove_file_if_exists(&crate::paid::ide_marker())?;
-    remove_file_if_exists(&crate::paid::marker())?;
-    disable_claude_code()?;
-    let _ = crate::endpoint::remove_paid_proxy_env()?;
-    Ok(())
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn codex_profiles_scope_proxy_to_the_command_and_restore_existing_bytes() {
-        let script = include_str!("paid_codex.ps1").trim_start_matches('\u{feff}');
-        ps(&format!(r##"
-$tempDir = [IO.Path]::GetTempPath()
-$root = Join-Path $tempDir ('aiu-codex-profile-' + [Guid]::NewGuid().ToString('N'))
-$profileDir = Join-Path $root 'WindowsPowerShell'
-$file = Join-Path $profileDir 'profile.ps1'
-[void][IO.Directory]::CreateDirectory($profileDir)
-$original = "# Existing profile`n"
-[IO.File]::WriteAllText($file, $original, [Text.Encoding]::Unicode)
-$originalBytes = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
-function Configure([string]$mode) {{
-    & {{
-        {script}
-    }} -Mode $mode -Documents $root
-}}
-try {{
-    Configure 'set'
-    $installed = [Convert]::ToBase64String([IO.File]::ReadAllBytes($file))
-    Configure 'set'
-    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($file)) -cne $installed) {{ throw 'Hook is not idempotent.' }}
-    $env:LOCALAPPDATA = $root
-    $env:CODEX_HOME = Join-Path $root '.codex'
-    $exeDir = Join-Path $root 'Programs\OpenAI\Codex\bin'
-    [void][IO.Directory]::CreateDirectory($exeDir)
-    Copy-Item -LiteralPath "$env:SystemRoot\System32\cmd.exe" -Destination (Join-Path $exeDir 'codex.exe')
-    $env:Path = "$exeDir;$env:Path"
-    $env:HTTPS_PROXY = 'http://original.invalid:80'
-    $state = Join-Path $root 'AGUnlocker'
-    [void][IO.Directory]::CreateDirectory($state)
-    $selection = Join-Path $state 'paid-proxy-enabled'
-    [IO.File]::WriteAllText($selection, '{{"version":2,"apps":["codex-cli"]}}')
-    [IO.File]::WriteAllText((Join-Path $state 'paid-wfp-state.json'), '{{"port":53130,"apps":["codex-cli"]}}')
-    . $file
-    $routed = (codex /D /C 'echo %HTTPS_PROXY%').Trim()
-    if ($routed -ne 'http://127.0.0.1:53130') {{ throw "Wrong proxy: $routed" }}
-    if ($env:HTTPS_PROXY -ne 'http://original.invalid:80') {{ throw 'Parent environment changed.' }}
-    Configure 'remove'
-    if ([Convert]::ToBase64String([IO.File]::ReadAllBytes($file)) -cne $originalBytes) {{ throw 'Profile did not round-trip.' }}
-    Remove-Item -LiteralPath $selection
-    $direct = (codex /D /C 'echo %HTTPS_PROXY%').Trim()
-    if ($direct -ne 'http://original.invalid:80') {{ throw 'The loaded profile did not restore normal execution.' }}
-}} finally {{
-    $owned = Get-Item -LiteralPath $root
-    if ($owned.Parent.FullName -ne $tempDir.TrimEnd('\') -or $owned.Name -notlike 'aiu-codex-profile-*') {{
-        throw 'Unexpected test cleanup path.'
-    }}
-    Remove-Item -LiteralPath $owned.FullName -Recurse -Force
-}}
-"##)).unwrap();
+    if !crate::utils::is_admin() {
+        return Err("Administrator privileges are required to remove old paid-routing state.".into());
     }
 
-    #[test]
-    fn claude_proxy_policy_respects_precedence_and_ownership() {
-        ps(&format!(
-            r#"
-$parent = [Microsoft.Win32.Registry]::CurrentUser.OpenSubKey('Software', $true)
-$fixture = 'AIUnlockerClaudeProxyTest-' + [Guid]::NewGuid().ToString('N')
-$base = $parent.CreateSubKey($fixture)
-try {{
-    $user = $base.CreateSubKey('User')
-    $machine = $base.CreateSubKey('Machine')
-    function Apply-Policy([string]$mode, [string]$url) {{
-        {CLAUDE_MACHINE_POLICY}
-        {CLAUDE_PROXY_POLICY}
-    }}
-    $desired = 'http://127.0.0.1:53130'
-    $foreign = 'http://127.0.0.1:18080'
-    $path = 'SOFTWARE\Policies\Claude'
-    $name = 'egressProxyUrl'
-    Apply-Policy 'set' $desired
-    $userPolicy = $user.OpenSubKey($path, $true)
-    if ($userPolicy.GetValue($name) -ne $desired) {{ throw 'User policy missing.' }}
-    Apply-Policy 'remove' ''
-    if ($userPolicy.GetValue($name)) {{ throw 'User policy leaked after disable.' }}
-
-    $existing = $machine.CreateSubKey($path)
-    $existing.SetValue('disableAutoUpdates', 1)
-    $existing.SetValue($name, $foreign)
-    $preserved = $false
-    try {{ Apply-Policy 'set' $desired }} catch {{
-        if ($_.Exception.Message -notlike '*already has a managed proxy*') {{ throw }}
-        $preserved = $true
-    }}
-    if (!$preserved -or $existing.GetValue($name) -ne $foreign) {{ throw 'Foreign policy replaced.' }}
-    $existing.DeleteValue($name)
-    $existing.SetValue('egressProxyPacUrl', 'http://127.0.0.1:18080/test.pac')
-    $pacPreserved = $false
-    try {{ Apply-Policy 'set' $desired }} catch {{
-        if ($_.Exception.Message -notlike '*already has a managed PAC*') {{ throw }}
-        $pacPreserved = $true
-    }}
-    if (!$pacPreserved) {{ throw 'PAC was ignored.' }}
-    $existing.DeleteValue('egressProxyPacUrl')
-    Apply-Policy 'set' $desired
-    if ($existing.GetValue($name) -ne $desired -or $userPolicy.GetValue($name)) {{ throw 'Machine precedence ignored.' }}
-    $existing.SetValue($name, $foreign)
-    Apply-Policy 'remove' ''
-    if ($existing.GetValue($name) -ne $foreign -or $existing.GetValue('disableAutoUpdates') -ne 1) {{
-        throw 'Disable removed a foreign setting.'
-    }}
-}} finally {{
-    $base.Dispose()
-    $parent.DeleteSubKeyTree($fixture)
-    $parent.Dispose()
-}}
-"#
-        )).expect("isolated Claude policy fixture");
+    let mut errors = Vec::new();
+    for (name, result) in [
+        ("PowerShell profile", remove_codex_profile_hook()),
+        ("Gemini Desktop", restore_gemini_desktop(legacy_app_was_enabled("gemini-desktop"))),
+        ("Claude Desktop", remove_claude_desktop_policy()),
+        ("Claude Code", restore_claude_code()),
+        ("Antigravity IDE setting", crate::paid_ide_hub::restore()),
+        ("Antigravity IDE launch hook", restore_ide_bootstraps()),
+        ("Windows Filtering Platform", remove_wfp_policy()),
+        ("Windows Firewall", remove_old_firewall_rules()),
+    ] {
+        if let Err(error) = result {
+            errors.push(format!("{name}: {error}"));
+        }
     }
 
-    #[test]
-    fn running_script_has_valid_powershell_syntax_and_no_stray_backslashes() {
-        let script = build_running_script(
-            &PaidApp::ALL,
-            &[PathBuf::from(
-                r"C:\Apps\Antigravity IDE\Antigravity IDE.exe",
-            )],
-        );
-        assert!(!script.contains("\\\\\n") && !script.contains(" \\ "));
-        let check = format!(
-            "$err=$null; [void][System.Management.Automation.Language.Parser]::ParseInput({}, [ref]$null, [ref]$err); if ($err.Count) {{ throw ($err | Out-String) }}",
-            quote(&script)
-        );
-        let output = crate::utils::powershell(&check).expect("powershell runs");
-        assert!(
-            output.status.success(),
-            "PowerShell parse error: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
+    if let Err(error) = crate::endpoint::remove_retired_paid_proxy_env() {
+        errors.push(format!("Previous proxy environment: {error}"));
     }
 
-    #[test]
-    fn claude_code_proxy_enable_and_restore_preserves_other_settings() {
-        let dir = std::env::temp_dir().join(format!("ag_claude_paid_test_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let settings = dir.join("settings.json");
-        let backup = dir.join("backup.json");
-        fs::write(
-            &settings,
-            r#"{
-  "theme": "dark",
-  "env": {
-    "CUSTOM_FLAG": "keep",
-    "HTTPS_PROXY": "http://127.0.0.1:8888"
-  }
-}"#,
-        )
-        .unwrap();
-
-        enable_claude_code_at(&settings, &backup, "http://127.0.0.1:53130").unwrap();
-        let enabled: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
-        assert_eq!(enabled["theme"], "dark");
-        assert_eq!(enabled["env"]["CUSTOM_FLAG"], "keep");
-        assert_eq!(enabled["env"]["HTTP_PROXY"], "http://127.0.0.1:53130");
-        assert_eq!(enabled["env"]["HTTPS_PROXY"], "http://127.0.0.1:53130");
-        assert_eq!(enabled["env"]["NO_PROXY"], "localhost,127.0.0.1,::1");
-
-        disable_claude_code_at(&settings, &backup).unwrap();
-        let restored: serde_json::Value =
-            serde_json::from_str(&fs::read_to_string(&settings).unwrap()).unwrap();
-        assert_eq!(restored["theme"], "dark");
-        assert_eq!(restored["env"]["CUSTOM_FLAG"], "keep");
-        assert!(restored["env"].get("HTTP_PROXY").is_none());
-        assert_eq!(restored["env"]["HTTPS_PROXY"], "http://127.0.0.1:8888");
-        assert!(restored["env"].get("NO_PROXY").is_none());
-        assert!(!backup.exists());
-
-        fs::remove_dir_all(&dir).ok();
-    }
-
-    #[test]
-    fn clean_ps_error_strips_stack_trace_and_translates_firewall_message() {
-        let raw = "AI Unlocker could not change paid routing.\r\nAt line:1 char:300\r\n+ ... de -ne 0) { throw ...\r\n+                 ~~~\r\n    + CategoryInfo          : OperationStopped\r\n";
-        let status = std::process::Command::new("cmd")
-            .args(["/c", "exit 1"])
-            .status()
-            .unwrap();
-        assert_eq!(
-            clean_ps_error(raw, status),
-            "AI Unlocker could not change paid routing."
-        );
-        let fw = "Enable Windows Firewall for all profiles before enabling paid routing.\r\n\u{0441}\u{0442}\u{0440}\u{043e}\u{043a}\u{0430}:1 \u{0441}\u{0438}\u{043c}\u{0432}\u{043e}\u{043b}:1\r\n";
-        assert_eq!(
-            clean_ps_error(fw, status),
-            "Enable Windows Firewall for all profiles before enabling PAID."
-        );
-        assert!(clean_ps_error("", status).contains("Windows setup failed with status"));
-    }
-
-    #[test]
-    fn codex_profile_restarts_stale_daemon_with_paid_proxy_once() {
-        let script = include_str!("paid_codex.ps1").trim_start_matches('\u{feff}');
-        ps(&format!(r##"
-$tempDir = [IO.Path]::GetTempPath()
-$root = Join-Path $tempDir ('aiu-codex-daemon-' + [Guid]::NewGuid().ToString('N'))
-$profileDir = Join-Path $root 'WindowsPowerShell'
-$file = Join-Path $profileDir 'profile.ps1'
-[void][IO.Directory]::CreateDirectory($profileDir)
-& {{
-    {script}
-}} -Mode 'set' -Documents $root
-try {{
-    $env:LOCALAPPDATA = $root
-    $env:CODEX_HOME = Join-Path $root '.codex'
-    $exeDir = Join-Path $root 'Programs\OpenAI\Codex\bin'
-    [void][IO.Directory]::CreateDirectory($exeDir)
-    $fakeExe = Join-Path $exeDir 'codex.exe'
-    $logFile = Join-Path $root 'invocations.log'
-    $env:AIU_TEST_LOG = $logFile
-    Add-Type -OutputAssembly $fakeExe -OutputType ConsoleApplication -TypeDefinition @'
-using System;
-using System.IO;
-public static class Program {{
-    public static void Main(string[] args) {{
-        var log = Environment.GetEnvironmentVariable("AIU_TEST_LOG");
-        var proxy = Environment.GetEnvironmentVariable("HTTPS_PROXY") ?? "";
-        File.AppendAllText(log, proxy + "|" + string.Join(" ", args) + Environment.NewLine);
-    }}
-}}
-'@
-    $state = Join-Path $root 'AGUnlocker'
-    [void][IO.Directory]::CreateDirectory($state)
-    [IO.File]::WriteAllText((Join-Path $state 'paid-proxy-enabled'), '{{"version":2,"apps":["codex-cli"]}}')
-    $policyPath = Join-Path $state 'paid-wfp-state.json'
-    [IO.File]::WriteAllText($policyPath, '{{"schema":2,"port":53130,"apps":["codex-cli"]}}')
-    $daemonDir = Join-Path $env:CODEX_HOME 'app-server-daemon'
-    [void][IO.Directory]::CreateDirectory($daemonDir)
-    $pidFile = Join-Path $daemonDir 'daemon.pid'
-    [IO.File]::WriteAllText($pidFile, '{{"pid":1}}')
-    (Get-Item -LiteralPath $pidFile).LastWriteTimeUtc = (Get-Item -LiteralPath $policyPath).LastWriteTimeUtc.AddSeconds(-10)
-
-    . $file
-    codex hello
-    codex world
-    $lines = Get-Content -LiteralPath $logFile
-    if ($lines.Count -ne 3) {{ throw "Expected 3 invocations, got $($lines.Count): $($lines -join '; ')" }}
-    if ($lines[0] -ne 'http://127.0.0.1:53130|app-server daemon restart') {{ throw "Unexpected first call: $($lines[0])" }}
-    if ($lines[1] -ne 'http://127.0.0.1:53130|hello') {{ throw "Unexpected second call: $($lines[1])" }}
-    if ($lines[2] -ne 'http://127.0.0.1:53130|world') {{ throw "Unexpected third call: $($lines[2])" }}
-}} finally {{
-    $owned = Get-Item -LiteralPath $root
-    if ($owned.Parent.FullName -ne $tempDir.TrimEnd('\') -or $owned.Name -notlike 'aiu-codex-daemon-*') {{
-        throw 'Unexpected test cleanup path.'
-    }}
-    Remove-Item -LiteralPath $owned.FullName -Recurse -Force
-}}
-"##)).unwrap();
-    }
-
-    #[test]
-    fn codex_cli_targets_and_image_matching_cover_daemon_and_exec_server() {
-        let root = std::env::temp_dir().join(format!("ag_codex_targets_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let local = root.join("Local");
-        let home = root.join("Home");
-
-        let cli_bin = local.join(r"Programs\OpenAI\Codex\bin");
-        let standalone_rel = home.join(r".codex\packages\standalone\releases\0.172.0");
-        let daemon_rel = home.join(r".codex\packages\app-server-daemon\releases\0.172.0");
-        for dir in [
-            cli_bin.clone(),
-            standalone_rel.join("bin"),
-            standalone_rel.join(r"codex-resources\voice\bin"),
-            standalone_rel.join("codex-path"),
-            daemon_rel.join("bin"),
-            daemon_rel.join(r"codex-resources\voice\bin"),
-            daemon_rel.join("codex-resources"),
+    let state = crate::dns_forwarder::log_dir();
+    let pending = state.join("paid-cleanup-pending");
+    if errors.is_empty() {
+        for name in [
+            "paid-proxy-enabled",
+            "paid-ide-enabled",
+            "paid-wfp-state.json",
+            "paid-ide-hub-setting.json",
+            "paid-claude-backup.json",
+            "paid_proxy_port",
+            "paid-cleanup-pending",
         ] {
-            fs::create_dir_all(&dir).unwrap();
-        }
-        let expected_names = [
-            cli_bin.join("codex.exe"),
-            standalone_rel.join(r"bin\codex.exe"),
-            standalone_rel.join(r"bin\codex-exec-server.exe"),
-            standalone_rel.join(r"bin\codex-code-mode-host.exe"),
-            standalone_rel.join(r"codex-resources\voice\bin\codex-voice-host.exe"),
-            daemon_rel.join(r"bin\codex.exe"),
-            daemon_rel.join(r"bin\codex-exec-server.exe"),
-            daemon_rel.join(r"bin\codex-code-mode-host.exe"),
-            daemon_rel.join(r"codex-resources\voice\bin\codex-voice-host.exe"),
-        ];
-        for path in &expected_names {
-            fs::write(path, b"mz").unwrap();
-        }
-        for ignored in [
-            standalone_rel.join(r"codex-path\rg.exe"),
-            daemon_rel.join(r"codex-resources\codex-command-runner.exe"),
-        ] {
-            fs::write(ignored, b"mz").unwrap();
-        }
-
-        let found = codex_cli_targets_in(Some(&local), Some(&home));
-        assert_eq!(found.len(), expected_names.len(), "{found:?}");
-        for path in &expected_names {
-            assert!(found.contains(path), "missing {}", path.display());
-            assert!(
-                is_codex_cli_image_in(path, Some(&local), Some(&home)),
-                "image check failed for {}",
-                path.display()
-            );
-        }
-        assert!(!is_codex_cli_image_in(
-            Path::new(r"C:\Program Files\WindowsApps\OpenAI.Codex_1.0\app\resources\codex.exe"),
-            Some(&local),
-            Some(&home),
-        ));
-        assert!(!is_codex_cli_image_in(
-            &daemon_rel.join(r"codex-resources\codex-command-runner.exe"),
-            Some(&local),
-            Some(&home),
-        ));
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn find_codex_cli_in_finds_standalone_npm_and_path() {
-        let root = std::env::temp_dir().join(format!("ag_codex_find_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&root);
-        let local = root.join("Local");
-        let appdata = root.join("Roaming");
-        let home = root.join("Home");
-        let extra_path = root.join("ExtraPath");
-        fs::create_dir_all(&local).unwrap();
-        fs::create_dir_all(appdata.join("npm")).unwrap();
-        fs::create_dir_all(home.join(r".codex\packages\standalone\current\bin")).unwrap();
-        fs::create_dir_all(&extra_path).unwrap();
-
-        let standalone_exe = home.join(r".codex\packages\standalone\current\bin\codex.exe");
-        fs::write(&standalone_exe, b"mz").unwrap();
-        assert_eq!(
-            find_codex_cli_in(Some(&local), Some(&appdata), Some(&home), None),
-            Some(standalone_exe.clone())
-        );
-        fs::remove_file(&standalone_exe).unwrap();
-
-        let npm_cmd = appdata.join(r"npm\codex.cmd");
-        fs::write(&npm_cmd, b"@echo off").unwrap();
-        assert_eq!(
-            find_codex_cli_in(Some(&local), Some(&appdata), Some(&home), None),
-            Some(npm_cmd.clone())
-        );
-        fs::remove_file(&npm_cmd).unwrap();
-
-        let path_exe = extra_path.join("codex.exe");
-        fs::write(&path_exe, b"mz").unwrap();
-        let path_env = std::env::join_paths([&extra_path]).unwrap();
-        assert_eq!(
-            find_codex_cli_in(Some(&local), Some(&appdata), Some(&home), Some(&path_env)),
-            Some(path_exe)
-        );
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn legacy_codex_policy_does_not_cover_codex_cli() {
-        let legacy_policy = PolicyState {
-            schema: 0,
-            port: 53130,
-            apps: vec!["codex-cli".into()],
-            ide_port: None,
-        };
-        assert!(!legacy_policy.covers(&[PaidApp::CodexCli]));
-        let current_policy = PolicyState {
-            schema: POLICY_SCHEMA,
-            ..legacy_policy
-        };
-        assert!(current_policy.covers(&[PaidApp::CodexCli]));
-    }
-
-    #[test]
-    #[ignore = "requires administrator rights and installed Codex CLI"]
-    fn live_codex_cli_targets_register_in_wfp() {
-        let targets = codex_cli_targets();
-        assert!(!targets.is_empty(), "no Codex CLI targets found");
-        let has_daemon = targets.iter().any(|p| {
-            p.to_string_lossy()
-                .to_ascii_lowercase()
-                .contains("app-server-daemon")
-                && p.file_name()
-                    .is_some_and(|n| n.eq_ignore_ascii_case("codex.exe"))
-        });
-        let has_exec = targets.iter().any(|p| {
-            p.file_name()
-                .is_some_and(|n| n.eq_ignore_ascii_case("codex-exec-server.exe"))
-        });
-        assert!(
-            has_daemon,
-            "missing app-server-daemon codex.exe in {targets:?}"
-        );
-        assert!(has_exec, "missing codex-exec-server.exe in {targets:?}");
-        crate::paid_firewall::verify_app_ids(&targets).expect("FwpmGetAppIdFromFileName0");
-    }
-
-    #[test]
-    fn elevated_worker_script_has_valid_powershell_syntax() {
-        let script = build_elevated_worker_script(
-            Path::new(r"C:\Apps\AI Unlocker\ag_unlocker.exe"),
-            r#"--set-paid-apps antigravity-desktop "C:\Users\Test\AppData\Local\AGUnlocker\paid-worker.err""#,
-        );
-        let check = format!(
-            "$err=$null; [void][System.Management.Automation.Language.Parser]::ParseInput({}, [ref]$null, [ref]$err); if ($err.Count) {{ throw ($err | Out-String) }}",
-            quote(&script)
-        );
-        let output = crate::utils::powershell(&check).expect("powershell runs");
-        assert!(
-            output.status.success(),
-            "PowerShell parse error: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-    }
-
-    #[test]
-    fn original_source_handles_lf_crlf_and_missing_end_marker() {
-        let body = "/*! original */\nconsole.log('ok');\r\n";
-        assert_eq!(original_source(body).unwrap(), body);
-
-        let lf = format!("{BOOTSTRAP}{body}");
-        assert_eq!(original_source(&lf).unwrap(), body);
-
-        let crlf_bootstrap = BOOTSTRAP.replace('\n', "\r\n");
-        let crlf = format!("{crlf_bootstrap}{body}");
-        assert_eq!(original_source(&crlf).unwrap(), body);
-
-        let broken = format!("{BOOTSTRAP_START}\r\nconsole.log('corrupt');\r\n");
-        assert!(original_source(&broken).is_err());
-
-        let missing_newline = format!("{BOOTSTRAP_START}\n{BOOTSTRAP_END_MARKER}console.log(1);");
-        assert!(original_source(&missing_newline).is_err());
-    }
-
-    #[test]
-    fn install_and_remove_bootstrap_handle_crlf_headers() {
-        let dir = std::env::temp_dir().join(format!("ag_paid_bootstrap_{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let entry = dir.join("main.js");
-        let body = "/*!--------------------------------------------------------*/\r\nconsole.log('ide');\r\n";
-        let crlf_bootstrap = BOOTSTRAP.replace('\n', "\r\n");
-        fs::write(&entry, format!("{crlf_bootstrap}{body}")).unwrap();
-
-        install_bootstrap(&entry).unwrap();
-        let updated = fs::read_to_string(&entry).unwrap();
-        assert_eq!(updated, format!("{BOOTSTRAP}{body}"));
-
-        assert!(remove_bootstrap(&entry, &updated).unwrap());
-        assert_eq!(fs::read_to_string(&entry).unwrap(), body);
-
-        fs::write(&entry, format!("{crlf_bootstrap}{body}")).unwrap();
-        let crlf_content = fs::read_to_string(&entry).unwrap();
-        assert!(remove_bootstrap(&entry, &crlf_content).unwrap());
-        assert_eq!(fs::read_to_string(&entry).unwrap(), body);
-
-        let _ = fs::remove_dir_all(&dir);
-    }
-
-    #[test]
-    fn apps_needing_restart_from_detects_missing_or_wrong_proxy_env() {
-        let make_block = |entries: &[&str]| -> Vec<u16> {
-            let mut out = Vec::new();
-            for e in entries {
-                out.extend(e.encode_utf16());
-                out.push(0);
+            if let Err(error) = remove_file_if_exists(&state.join(name)) {
+                errors.push(error);
             }
-            out.push(0);
-            out
-        };
-        let ag_exe = PathBuf::from(r"C:\Apps\Antigravity\Antigravity.exe");
-        let ls_path = PathBuf::from(r"C:\Apps\Antigravity\resources\bin\language_server.exe");
-        let agy_path = PathBuf::from(r"C:\Users\U\.gemini\bin\agy.exe");
-
-        // Electron Antigravity.exe without AG_LS_PROXY does NOT trigger restart;
-        // Desktop with FREE port 53129 does NOT need restart; language_server.exe with no AG_LS_PROXY DOES.
-        let procs_free = vec![
-            (
-                "Antigravity.exe".into(),
-                Some(ag_exe),
-                make_block(&["PATH=C:\\Windows"]),
-            ),
-            (
-                "language_server.exe".into(),
-                Some(ls_path.clone()),
-                make_block(&["AG_LS_PROXY=http://127.0.0.1:53129"]),
-            ),
-        ];
-        let local = PathBuf::from(r"C:\Users\U\AppData\Local");
-        assert!(apps_needing_restart_from(
-            &[PaidApp::AntigravityDesktop],
-            &procs_free,
-            53130,
-            53129,
-            Some(&local),
-        )
-        .is_empty());
-
-        let procs_free_cli = vec![(
-            "agy.exe".into(),
-            Some(agy_path.clone()),
-            make_block(&["AG_LS_PROXY=http://127.0.0.1:53129"]),
-        )];
-        assert!(apps_needing_restart_from(
-            &[PaidApp::AntigravityCli],
-            &procs_free_cli,
-            53130,
-            53129,
-            Some(&local),
-        )
-        .is_empty());
-
-        let procs_missing = vec![
-            (
-                "language_server.exe".into(),
-                Some(ls_path),
-                make_block(&["PATH=C:\\Windows"]),
-            ),
-            (
-                "agy.exe".into(),
-                Some(agy_path),
-                make_block(&["PATH=C:\\Windows"]),
-            ),
-        ];
-        assert_eq!(
-            apps_needing_restart_from(
-                &[PaidApp::AntigravityDesktop, PaidApp::AntigravityCli],
-                &procs_missing,
-                53130,
-                53129,
-                Some(&local),
-            ),
-            vec!["Antigravity 2.0", "Antigravity CLI"]
-        );
-
-        let codex_daemon = PathBuf::from(
-            r"C:\Users\U\.codex\packages\app-server-daemon\releases\0.173.0\bin\codex.exe",
-        );
-        let codex_temp = PathBuf::from(
-            r"C:\Users\U\AppData\Local\Temp\unlocker-codex-network-4gym4ll7\Local\Programs\OpenAI\Codex\bin\codex.exe",
-        );
-        let codex_cli = local.join(r"Programs\OpenAI\Codex\bin\codex.exe");
-        let procs_daemon_and_temp = vec![
-            (
-                "codex.exe".into(),
-                Some(codex_daemon),
-                make_block(&["PATH=C:\\Windows"]),
-            ),
-            (
-                "codex.exe".into(),
-                Some(codex_temp),
-                make_block(&["PATH=C:\\Windows"]),
-            ),
-        ];
-        assert!(apps_needing_restart_from(
-            &[PaidApp::CodexCli],
-            &procs_daemon_and_temp,
-            53130,
-            53129,
-            Some(&local),
-        )
-        .is_empty());
-
-        let procs_codex_no_proxy = vec![(
-            "codex.exe".into(),
-            Some(codex_cli.clone()),
-            make_block(&["PATH=C:\\Windows"]),
-        )];
-        assert_eq!(
-            apps_needing_restart_from(
-                &[PaidApp::CodexCli],
-                &procs_codex_no_proxy,
-                53130,
-                53129,
-                Some(&local),
-            ),
-            vec!["Codex CLI"]
-        );
-
-        let procs_codex_ok = vec![(
-            "codex.exe".into(),
-            Some(codex_cli),
-            make_block(&["HTTPS_PROXY=http://127.0.0.1:53130"]),
-        )];
-        assert!(apps_needing_restart_from(
-            &[PaidApp::CodexCli],
-            &procs_codex_ok,
-            53130,
-            53129,
-            Some(&local),
-        )
-        .is_empty());
-
-        let claude_desktop_msix = PathBuf::from(
-            r"C:\Program Files\WindowsApps\Claude_5.11492.5.0_x64__pzs8sxrjxfjjc\app\Claude.exe",
-        );
-        let claude_desktop_squirrel =
-            PathBuf::from(r"C:\Users\Test\AppData\Local\AnthropicClaude\app-0.7\claude.exe");
-        let claude_code_cli = PathBuf::from(r"C:\Users\Test\.local\bin\claude.exe");
-
-        let procs_claude_desktop = vec![
-            (
-                "claude.exe".into(),
-                Some(claude_desktop_msix),
-                make_block(&["PATH=C:\\Windows"]),
-            ),
-            (
-                "claude.exe".into(),
-                Some(claude_desktop_squirrel),
-                make_block(&["PATH=C:\\Windows"]),
-            ),
-        ];
-        assert!(apps_needing_restart_from(
-            &[PaidApp::ClaudeCode],
-            &procs_claude_desktop,
-            53130,
-            53129,
-            Some(&local),
-        )
-        .is_empty());
-
-        let procs_claude_code_no_proxy = vec![(
-            "claude.exe".into(),
-            Some(claude_code_cli.clone()),
-            make_block(&["PATH=C:\\Windows"]),
-        )];
-        assert_eq!(
-            apps_needing_restart_from(
-                &[PaidApp::ClaudeCode],
-                &procs_claude_code_no_proxy,
-                53130,
-                53129,
-                Some(&local),
-            ),
-            vec!["Claude Code"]
-        );
-
-        let procs_claude_code_ok = vec![(
-            "claude.exe".into(),
-            Some(claude_code_cli),
-            make_block(&["HTTPS_PROXY=http://127.0.0.1:53130"]),
-        )];
-        assert!(apps_needing_restart_from(
-            &[PaidApp::ClaudeCode],
-            &procs_claude_code_ok,
-            53130,
-            53129,
-            Some(&local),
-        )
-        .is_empty());
+        }
     }
-
-    #[test]
-    fn electron_asar_integrity_fuse_flips_cleanly() {
-        let mut buf = b"prefix".to_vec();
-        buf.extend_from_slice(ELECTRON_FUSES_SENTINEL);
-        buf.push(1); // version
-        buf.push(8); // count
-        buf.extend_from_slice(b"01001100");
-        buf.extend_from_slice(b"suffix");
-
-        assert!(set_electron_asar_integrity_fuse_in_bytes(&mut buf, false).unwrap());
-        assert!(!set_electron_asar_integrity_fuse_in_bytes(&mut buf, false).unwrap());
-        let pos = buf
-            .windows(ELECTRON_FUSES_SENTINEL.len())
-            .position(|w| w == ELECTRON_FUSES_SENTINEL)
-            .unwrap();
-        assert_eq!(
-            &buf[pos + ELECTRON_FUSES_SENTINEL.len() + 2..pos + ELECTRON_FUSES_SENTINEL.len() + 10],
-            b"01000100"
-        );
-
-        assert!(set_electron_asar_integrity_fuse_in_bytes(&mut buf, true).unwrap());
-        assert_eq!(
-            &buf[pos + ELECTRON_FUSES_SENTINEL.len() + 2..pos + ELECTRON_FUSES_SENTINEL.len() + 10],
-            b"01001100"
-        );
+    if !errors.is_empty() {
+        if let Some(parent) = pending.parent() {
+            let _ = fs::create_dir_all(parent);
+        }
+        let _ = fs::write(&pending, b"cleanup required");
+        return Err(errors.join("; "));
     }
-
-    #[test]
-    fn ensure_antigravity_patched_in_patches_unpatched_cli_binary() {
-        let dir =
-            std::env::temp_dir().join(format!("unlocker-paid-autopatch-{}", std::process::id()));
-        let _ = fs::remove_dir_all(&dir);
-        fs::create_dir_all(&dir).unwrap();
-        let agy = dir.join("agy.exe");
-        fs::write(
-            &agy,
-            b"padding..ineligible..https_proxy..HTTPS_PROXY..padding",
-        )
-        .unwrap();
-        ensure_antigravity_patched_in(&[PaidApp::AntigravityCli], &[dir.clone()]).unwrap();
-        let patched = fs::read(&agy).unwrap();
-        assert!(
-            patched
-                .windows(crate::endpoint::PROXY_ENV_VAR.len())
-                .any(|w| w == crate::endpoint::PROXY_ENV_VAR.as_bytes()),
-            "expected AG_LS_PROXY in patched binary"
-        );
-        let _ = fs::remove_dir_all(&dir);
-    }
+    Ok(())
 }

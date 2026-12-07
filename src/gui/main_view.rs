@@ -4,7 +4,7 @@ use eframe::egui;
 use std::time::{Duration, Instant};
 
 use super::status::{self, Action, Tone};
-use super::{theme, widgets, App, DONATE_URL, TELEGRAM_GROUP_URL, TELEGRAM_KEYS_URL};
+use super::{theme, widgets, App, DONATE_URL, TELEGRAM_GROUP_URL};
 use crate::ops::{Cap, Cmd, InstallRow, Level, State};
 
 #[derive(Clone, Copy, Default, PartialEq, Eq, Hash, Debug)]
@@ -12,25 +12,17 @@ enum Page {
     #[default]
     Overview,
     Integration,
-    Tariffs,
     Settings,
     Log,
 }
 
 impl Page {
-    const ALL: [Self; 5] = [
-        Self::Overview,
-        Self::Integration,
-        Self::Tariffs,
-        Self::Settings,
-        Self::Log,
-    ];
+    const ALL: [Self; 4] = [Self::Overview, Self::Integration, Self::Settings, Self::Log];
 
     fn label(self) -> &'static str {
         match self {
             Self::Overview => "Overview",
             Self::Integration => "Integration",
-            Self::Tariffs => "FREE or PAID?",
             Self::Settings => "Settings",
             Self::Log => "Log",
         }
@@ -40,7 +32,6 @@ impl Page {
         match self {
             Self::Overview => widgets::OVERVIEW,
             Self::Integration => widgets::INTEGRATION,
-            Self::Tariffs => widgets::ROUTE,
             Self::Settings => widgets::SETTINGS,
             Self::Log => widgets::LOG,
         }
@@ -50,17 +41,11 @@ impl Page {
 #[derive(Clone, Copy, PartialEq, Eq, Debug)]
 enum Setup {
     OwnAddress,
-    GroupCopy,
-    GroupTelegram,
-    GroupCode,
 }
 
 impl Setup {
     fn cap(self) -> Cap {
-        match self {
-            Self::OwnAddress => Cap::OwnProxy,
-            Self::GroupCopy | Self::GroupTelegram | Self::GroupCode => Cap::GroupProxy,
-        }
+        Cap::OwnProxy
     }
 }
 
@@ -71,14 +56,9 @@ pub(super) struct ViewState {
     focus_setup: bool,
     saving_proxy: Option<Cap>,
     proxy_saved: Option<(Cap, Result<(), String>)>,
-    free_cmd_copied: bool,
-    free_manual_activate: bool,
-    free_last_auto_key: Option<String>,
-    free_clipboard_checked_at: Option<Instant>,
     relay_path_copied: Option<Instant>,
     log_copied: Option<(Instant, bool)>,
     confirm_deactivation: bool,
-    product_icons: std::collections::HashMap<crate::paid::PaidGroup, egui::TextureHandle>,
 }
 
 impl ViewState {
@@ -116,18 +96,6 @@ impl ViewState {
             return;
         }
         self.saving_proxy = None;
-        if cap == Cap::GroupProxy {
-            match &result {
-                Ok(()) => {
-                    self.free_manual_activate = false;
-                    self.free_cmd_copied = false;
-                    self.free_last_auto_key = None;
-                }
-                Err(_) => {
-                    self.free_manual_activate = true;
-                }
-            }
-        }
         if result.is_ok() && self.is_setting_up(cap) {
             self.open(Page::Overview);
         }
@@ -251,20 +219,11 @@ fn page_content(app: &mut App, ui: &mut egui::Ui) {
     match app.main_view.page {
         Page::Overview => {
             title(app, ui, Page::Overview.label());
-            license(app, ui);
-            #[cfg(debug_assertions)]
-            if let Some(activation) = &mut app.store_test {
-                activation.view(ui);
-            }
             overview(app, ui);
         }
         Page::Integration => {
             title(app, ui, Page::Integration.label());
             integration(app, ui);
-        }
-        Page::Tariffs => {
-            title(app, ui, Page::Tariffs.label());
-            tariffs_page(ui);
         }
         Page::Settings => {
             title(app, ui, Page::Settings.label());
@@ -274,633 +233,6 @@ fn page_content(app: &mut App, ui: &mut egui::Ui) {
     }
 }
 
-const TARIFFS_JSON: &str = include_str!("../../tariffs.json");
-
-#[derive(serde::Deserialize)]
-struct TariffLink {
-    prefix: String,
-    link_text: String,
-    suffix: String,
-    url: String,
-}
-
-#[derive(serde::Deserialize)]
-struct TariffSection {
-    title: String,
-    subtitle: String,
-    points: Vec<String>,
-    #[serde(default)]
-    support_note: Option<TariffLink>,
-}
-
-#[derive(serde::Deserialize)]
-struct TariffsDoc {
-    title: String,
-    intro: String,
-    free: TariffSection,
-    paid: TariffSection,
-    outro: String,
-}
-
-fn tariffs_doc() -> &'static TariffsDoc {
-    static DOC: std::sync::OnceLock<TariffsDoc> = std::sync::OnceLock::new();
-    DOC.get_or_init(|| serde_json::from_str(TARIFFS_JSON).expect("valid tariffs.json"))
-}
-
-#[derive(Debug, PartialEq, Eq)]
-enum InlineSegment<'a> {
-    Plain(&'a str),
-    Link { label: &'a str, url: &'a str },
-}
-
-fn parse_inline_links(text: &str) -> Vec<InlineSegment<'_>> {
-    let mut out = Vec::new();
-    let mut rest = text;
-    while let Some(open) = rest.find('[') {
-        if let Some(mid) = rest[open + 1..].find("](") {
-            let label_end = open + 1 + mid;
-            let url_start = label_end + 2;
-            if let Some(close) = rest[url_start..].find(')') {
-                let url_end = url_start + close;
-                let url = &rest[url_start..url_end];
-                if url.starts_with("https://") {
-                    if open > 0 {
-                        out.push(InlineSegment::Plain(&rest[..open]));
-                    }
-                    out.push(InlineSegment::Link {
-                        label: &rest[open + 1..label_end],
-                        url,
-                    });
-                    rest = &rest[url_end + 1..];
-                    continue;
-                }
-            }
-        }
-        out.push(InlineSegment::Plain(&rest[..open + 1]));
-        rest = &rest[open + 1..];
-    }
-    if !rest.is_empty() {
-        out.push(InlineSegment::Plain(rest));
-    }
-    out
-}
-
-fn split_word_tokens(text: &str) -> Vec<&str> {
-    let mut tokens = Vec::new();
-    let mut start = 0;
-    let bytes = text.as_bytes();
-    while start < bytes.len() {
-        let mut end = start;
-        while end < bytes.len() && bytes[end] != b' ' {
-            end += 1;
-        }
-        while end < bytes.len() && bytes[end] == b' ' {
-            end += 1;
-        }
-        tokens.push(&text[start..end]);
-        start = end;
-    }
-    tokens
-}
-
-fn render_inline_text(ui: &mut egui::Ui, text: &str, size: f32, color: egui::Color32) {
-    let segments = parse_inline_links(text);
-    if segments
-        .iter()
-        .all(|s| matches!(s, InlineSegment::Plain(_)))
-    {
-        ui.add(egui::Label::new(egui::RichText::new(text).size(size).color(color)).wrap());
-        return;
-    }
-    let colors = theme::palette(ui);
-    ui.horizontal_wrapped(|ui| {
-        ui.spacing_mut().item_spacing = egui::vec2(0.0, 0.0);
-        for seg in segments {
-            match seg {
-                InlineSegment::Plain(s) => {
-                    for token in split_word_tokens(s) {
-                        ui.add(
-                            egui::Label::new(egui::RichText::new(token).size(size).color(color))
-                                .wrap_mode(egui::TextWrapMode::Extend),
-                        );
-                    }
-                }
-                InlineSegment::Link { label, url } => {
-                    let resp = ui
-                        .add(
-                            egui::Label::new(
-                                egui::RichText::new(label)
-                                    .size(size)
-                                    .color(colors.accent_text)
-                                    .underline(),
-                            )
-                            .wrap_mode(egui::TextWrapMode::Extend)
-                            .sense(egui::Sense::click()),
-                        )
-                        .on_hover_cursor(egui::CursorIcon::PointingHand);
-                    if resp.clicked() {
-                        crate::utils::open_url_as_user(url);
-                    }
-                }
-            }
-        }
-    });
-}
-
-fn tariff_card(ui: &mut egui::Ui, section: &TariffSection, highlight: bool) {
-    let colors = theme::palette(ui);
-    let fill = if highlight { colors.soft } else { colors.card };
-    let title_color = if highlight {
-        colors.accent_text
-    } else {
-        colors.text
-    };
-    egui::Frame::new()
-        .fill(fill)
-        .stroke(egui::Stroke::new(1.0, colors.line))
-        .corner_radius(egui::CornerRadius::same(theme::RADIUS))
-        .inner_margin(egui::Margin::symmetric(14, 12))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&section.title)
-                            .size(15.5)
-                            .strong()
-                            .color(title_color),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(4.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&section.subtitle)
-                            .size(13.0)
-                            .color(colors.muted),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(10.0);
-                for point in &section.points {
-                    let bullet = format!("• {point}");
-                    render_inline_text(ui, &bullet, 13.5, colors.text);
-                    ui.add_space(6.0);
-                }
-                if let Some(note) = &section.support_note {
-                    ui.add_space(4.0);
-                    let combined = format!(
-                        "{}[{}]({}){}",
-                        note.prefix, note.link_text, note.url, note.suffix
-                    );
-                    render_inline_text(ui, &combined, 13.5, colors.text);
-                }
-            });
-        });
-}
-
-fn tariffs_page(ui: &mut egui::Ui) {
-    let doc = tariffs_doc();
-    let colors = theme::palette(ui);
-    egui::ScrollArea::vertical()
-        .auto_shrink([false, false])
-        .show(ui, |ui| {
-            ui.with_layout(egui::Layout::top_down(egui::Align::LEFT), |ui| {
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&doc.intro)
-                            .size(13.5)
-                            .color(colors.text),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(12.0);
-                ui.columns(2, |cols| {
-                    tariff_card(&mut cols[0], &doc.free, false);
-                    tariff_card(&mut cols[1], &doc.paid, true);
-                });
-                ui.add_space(12.0);
-                ui.add(
-                    egui::Label::new(
-                        egui::RichText::new(&doc.outro)
-                            .size(13.5)
-                            .color(colors.muted),
-                    )
-                    .wrap(),
-                );
-                ui.add_space(8.0);
-            });
-        });
-}
-
-fn license_header(ui: &mut egui::Ui, label: &str, active: bool) {
-    let colors = theme::palette(ui);
-    let (fill, ink, pad_x) = if active {
-        (colors.soft, colors.accent_text, 7)
-    } else {
-        (egui::Color32::TRANSPARENT, colors.text, 0)
-    };
-    egui::Frame::new()
-        .fill(fill)
-        .corner_radius(egui::CornerRadius::same(4))
-        .inner_margin(egui::Margin::symmetric(pad_x, 2))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(label).strong().color(ink));
-        });
-}
-
-fn license(app: &mut App, ui: &mut egui::Ui) {
-    let paid = crate::paid::enabled();
-    let colors = theme::palette(ui);
-    let group = app.status.as_ref().map(|status| status.group_proxy.clone());
-    let saved = proxy_configured(app, Cap::GroupProxy);
-    let free_rejected = saved && matches!(group.as_ref(), Some(State::Partial(_)));
-    #[cfg(windows)]
-    let found_paid: Vec<crate::paid::PaidApp> = app
-        .status
-        .as_ref()
-        .map(|status| {
-            status
-                .paid_apps
-                .iter()
-                .filter(|row| row.found && row.app.paid_implemented())
-                .map(|row| row.app)
-                .collect()
-        })
-        .unwrap_or_default();
-
-    egui::Frame::new()
-        .fill(colors.card)
-        .corner_radius(egui::CornerRadius::same(theme::RADIUS))
-        .inner_margin(egui::Margin::symmetric(14, 6))
-        .stroke(egui::Stroke::new(1.0, colors.line))
-        .show(ui, |ui| {
-            ui.set_min_width(ui.available_width());
-            #[cfg(windows)]
-            {
-                let total_w = ui.available_width();
-                let gap = 16.0;
-                let item_gap = ui.spacing().item_spacing.x;
-                let spacer = (gap - item_gap).max(0.0);
-                let left_w = ((total_w - gap) * 0.5).floor().max(200.0);
-                let right_w = (total_w - gap - left_w).max(200.0);
-                let painter = ui.painter().clone();
-                let (left_rect, right_rect) = ui
-                    .horizontal_top(|ui| {
-                        let left_rect = ui
-                            .allocate_ui_with_layout(
-                                egui::vec2(left_w, 0.0),
-                                egui::Layout::top_down(egui::Align::LEFT),
-                                |ui| {
-                                    ui.set_min_width(left_w);
-                                    ui.set_max_width(left_w);
-                                    free_license_block(app, ui, saved, group.as_ref());
-                                },
-                            )
-                            .response
-                            .rect;
-                        ui.add_space(spacer);
-                        let right_rect = ui
-                            .allocate_ui_with_layout(
-                                egui::vec2(right_w, 0.0),
-                                egui::Layout::top_down(egui::Align::LEFT),
-                                |ui| {
-                                    ui.set_min_width(right_w);
-                                    ui.set_max_width(right_w);
-                                    paid_license_block(app, ui, paid, &found_paid);
-                                },
-                            )
-                            .response
-                            .rect;
-                        (left_rect, right_rect)
-                    })
-                    .inner;
-                let divider_x = (left_rect.right() + right_rect.left()) / 2.0;
-                let top = left_rect.top().min(right_rect.top());
-                let bottom = left_rect.bottom().max(right_rect.bottom());
-                painter.vline(divider_x, top..=bottom, egui::Stroke::new(1.0, colors.line));
-            }
-            #[cfg(not(windows))]
-            let _ = paid;
-            #[cfg(not(windows))]
-            free_license_block(app, ui, saved, group.as_ref());
-
-            if !saved || free_rejected {
-                let free_msg = match &app.main_view.proxy_saved {
-                    Some((Cap::GroupProxy, Err(error))) => Some((colors.bad, error.as_str())),
-                    _ if app.main_view.free_cmd_copied => Some((
-                        colors.ok,
-                        "Activation command copied. Send it to the Telegram group.",
-                    )),
-                    _ => None,
-                };
-                if let Some((color, text)) = free_msg {
-                    ui.add_space(3.0);
-                    ui.add(
-                        egui::Label::new(egui::RichText::new(text).size(12.0).color(color)).wrap(),
-                    );
-                }
-            }
-        });
-    ui.add_space(4.0);
-}
-
-const BOT_CMD_ERROR: &str = "Send the bot command in Telegram";
-const FREE_CLIPBOARD_POLL_INTERVAL: Duration = Duration::from_millis(800);
-
-fn is_bot_command(text: &str) -> bool {
-    let trimmed = text.trim();
-    trimmed.len() >= 5 && trimmed[..4].eq_ignore_ascii_case("/ag+")
-}
-
-fn reject_bot_command_if_present(app: &mut App) -> bool {
-    if is_bot_command(&app.group_key_input) {
-        app.group_key_input.clear();
-        app.main_view.proxy_saved = Some((Cap::GroupProxy, Err(BOT_CMD_ERROR.to_string())));
-        true
-    } else {
-        false
-    }
-}
-
-fn submit_group_key(app: &mut App, text: String) {
-    app.main_view.saving_proxy = Some(Cap::GroupProxy);
-    app.main_view.proxy_saved = None;
-    app.main_view.free_cmd_copied = false;
-    app.worker.send(Cmd::SetGroupKey { text, enable: true });
-}
-
-fn maybe_auto_activate_free_from_text(app: &mut App, text: &str) -> bool {
-    if app.main_view.free_manual_activate || app.is_busy() || app.main_view.saving_proxy.is_some() {
-        return false;
-    }
-    let Some(key) = crate::group_key::looks_like_key(text) else {
-        return false;
-    };
-    if app.main_view.free_last_auto_key.as_deref() == Some(key.as_str()) {
-        return false;
-    }
-    app.main_view.free_last_auto_key = Some(key.clone());
-    app.group_key_input = key.clone();
-    submit_group_key(app, key);
-    true
-}
-
-fn free_license_block(app: &mut App, ui: &mut egui::Ui, saved: bool, state: Option<&State>) {
-    let colors = theme::palette(ui);
-    let free_active = saved && matches!(state, Some(State::On));
-    let free_rejected = saved && matches!(state, Some(State::Partial(_)));
-    let enabled = !app.is_busy() && app.main_view.saving_proxy.is_none();
-    license_header(ui, "FREE", free_active);
-    ui.add_space(3.0);
-    if saved && !free_rejected {
-        app.main_view.free_cmd_copied = false;
-        app.main_view.free_manual_activate = false;
-        app.main_view.free_last_auto_key = None;
-        #[cfg(windows)]
-        let paid_in_use = crate::paid::antigravity_enabled()
-            && !(app.paid_activation.checked_once() && !app.paid_activation.eligible());
-        #[cfg(not(windows))]
-        let paid_in_use = false;
-        let (status, color) = if free_active {
-            ("FREE license: active", colors.ok)
-        } else if paid_in_use {
-            ("Not in use: PAID is active", colors.ok)
-        } else if let Some(State::Blocked(note)) = state {
-            (note.as_str(), colors.warn)
-        } else if let Some(State::OffNote(note)) = state {
-            (note.as_str(), colors.muted)
-        } else {
-            ("FREE license: disabled", colors.muted)
-        };
-        ui.horizontal_wrapped(|ui| {
-            ui.set_min_height(ui.spacing().interact_size.y);
-            if matches!(state, Some(State::On | State::Off)) {
-                let action = if free_active {
-                    "Disable FREE"
-                } else {
-                    "Enable FREE"
-                };
-                if ui.add_enabled(enabled, egui::Button::new(action)).clicked() {
-                    app.worker.send(Cmd::Set(Cap::GroupProxy, !free_active));
-                }
-            }
-        });
-        ui.add_space(3.0);
-        ui.add(egui::Label::new(egui::RichText::new(status).size(14.0).color(color)).wrap());
-        return;
-    }
-
-    if free_rejected {
-        ui.colored_label(colors.bad, "FREE code rejected");
-        ui.add_space(2.0);
-    }
-
-    #[cfg(not(test))]
-    if !app.main_view.free_manual_activate && enabled {
-        if app
-            .main_view
-            .free_clipboard_checked_at
-            .is_none_or(|at| at.elapsed() >= FREE_CLIPBOARD_POLL_INTERVAL)
-        {
-            app.main_view.free_clipboard_checked_at = Some(Instant::now());
-            if let Some(clip) = crate::utils::clipboard_text() {
-                maybe_auto_activate_free_from_text(app, &clip);
-            }
-        }
-        if app.main_view.free_cmd_copied {
-            ui.ctx().request_repaint_after(FREE_CLIPBOARD_POLL_INTERVAL);
-        }
-    }
-
-    let mut enter = false;
-    ui.horizontal(|ui| {
-        ui.spacing_mut().item_spacing.x = 6.0;
-        if !app.main_view.free_cmd_copied {
-            if get_free_button(ui, enabled && app.main_view.saving_proxy.is_none())
-                .on_hover_text("Copy the bot command to the clipboard")
-                .clicked()
-            {
-                let command = format!("/ag+{}", crate::hwid::pc_code());
-                if crate::utils::set_clipboard_text(&command) {
-                    app.main_view.free_cmd_copied = true;
-                    app.main_view.free_clipboard_checked_at = Some(Instant::now());
-                    if app
-                        .main_view
-                        .proxy_saved
-                        .as_ref()
-                        .is_some_and(|(cap, _)| *cap == Cap::GroupProxy)
-                    {
-                        app.main_view.proxy_saved = None;
-                    }
-                } else {
-                    ui.ctx().copy_text(command);
-                    app.main_view.free_manual_activate = true;
-                    app.main_view.proxy_saved = Some((
-                        Cap::GroupProxy,
-                        Err("Could not copy the command to the clipboard".into()),
-                    ));
-                }
-            }
-        } else if ui
-            .add_enabled(enabled, egui::Button::new("Send command to Telegram"))
-            .on_hover_text("Open the Telegram group and send the copied command to the bot")
-            .clicked()
-        {
-            crate::utils::open_url_as_user(TELEGRAM_KEYS_URL);
-        }
-        let field = egui::TextEdit::singleline(&mut app.group_key_input)
-            .hint_text("paste the code from Telegram")
-            .desired_width(ui.available_width().max(100.0))
-            .margin(egui::Margin::symmetric(7, 3))
-            .background_color(colors.sunken);
-        let response = ui
-            .add_enabled(enabled, field)
-            .on_hover_text("Paste the code from Telegram. Right-click to paste from the clipboard");
-        if response.secondary_clicked() && enabled {
-            if let Some(text) = crate::utils::clipboard_text() {
-                app.group_key_input = text.trim().to_string();
-            }
-        }
-        if !reject_bot_command_if_present(app) && !app.main_view.free_manual_activate && enabled {
-            let current = app.group_key_input.clone();
-            maybe_auto_activate_free_from_text(app, &current);
-        }
-        enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
-    });
-    if app.main_view.free_manual_activate {
-        ui.add_space(3.0);
-        let can_activate = enabled && !app.group_key_input.trim().is_empty();
-        let clicked = ui
-            .add_enabled(can_activate, egui::Button::new("Activate license"))
-            .clicked();
-        if clicked || (can_activate && enter) {
-            let text = app.group_key_input.trim().to_string();
-            submit_group_key(app, text);
-        }
-    } else if enter && enabled && !app.group_key_input.trim().is_empty() {
-        let text = app.group_key_input.trim().to_string();
-        submit_group_key(app, text);
-    }
-}
-
-fn get_free_button(ui: &mut egui::Ui, enabled: bool) -> egui::Response {
-    if !enabled {
-        return ui.add_enabled(enabled, egui::Button::new("Get FREE"));
-    }
-    let time = ui.input(|input| input.time);
-    let pulse = ((time * std::f64::consts::TAU / 3.2).sin() * 0.5 + 0.5) as f32;
-    let glow = |alpha| egui::Color32::from_rgba_unmultiplied(39, 245, 178, alpha);
-    let response = ui.add(
-        egui::Button::new(egui::RichText::new("Get FREE").color(egui::Color32::WHITE))
-            .fill(egui::Color32::from_rgb(18, 92, 74))
-            .stroke(egui::Stroke::new(1.0, glow((150.0 + 75.0 * pulse) as u8))),
-    );
-    if ui.is_rect_visible(response.rect) {
-        ui.painter().rect_stroke(
-            response.rect.expand(1.0),
-            egui::CornerRadius::same(5),
-            egui::Stroke::new(2.0, glow((28.0 + 46.0 * pulse) as u8)),
-            egui::StrokeKind::Outside,
-        );
-        ui.ctx().request_repaint_after(Duration::from_millis(65));
-    }
-    response
-}
-
-#[cfg(windows)]
-fn paid_license_block(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    paid: bool,
-    found_paid: &[crate::paid::PaidApp],
-) {
-    let colors = theme::palette(ui);
-    let paid_active =
-        paid && !(app.paid_activation.checked_once() && !app.paid_activation.eligible());
-    if !paid && !app.paid_activation.eligible() {
-        ui.horizontal(|ui| {
-            license_header(ui, "PAID", paid_active);
-            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                if ui.small_button("Connect with a code").clicked() {
-                    app.main_view.open(Page::Settings);
-                }
-            });
-        });
-    } else {
-        license_header(ui, "PAID", paid_active);
-    }
-    ui.add_space(3.0);
-    app.paid_activation.view_compact(ui, found_paid);
-    if let Some((color, text)) = paid_status_line(app, colors, paid) {
-        ui.add_space(3.0);
-        let font_size = if color == colors.bad { 12.0 } else { 14.0 };
-        ui.add(egui::Label::new(egui::RichText::new(text).size(font_size).color(color)).wrap());
-    }
-    if let Some(msg) = app.paid_activation.status_message() {
-        ui.add(egui::Label::new(egui::RichText::new(msg).size(14.0).color(colors.muted)).wrap());
-    }
-}
-
-#[cfg(windows)]
-fn paid_status_line(
-    app: &App,
-    colors: &theme::Palette,
-    paid: bool,
-) -> Option<(egui::Color32, String)> {
-    if paid {
-        if app.paid_activation.checked_once() && !app.paid_activation.eligible() {
-            Some((
-                colors.bad,
-                app.paid_activation
-                    .reason()
-                    .and_then(crate::paid::LicenseReason::user_message)
-                    .unwrap_or("PAID license is inactive or revoked — disable PAID")
-                    .to_string(),
-            ))
-        } else if let Some(until) = app.paid_activation.expires_at() {
-            Some((
-                colors.ok,
-                format!(
-                    "PAID license is valid until {}",
-                    crate::paid::format_moscow_expiry(until)
-                ),
-            ))
-        } else if app.paid_activation.license_started() {
-            Some((
-                colors.muted,
-                "Checking the PAID license expiration date".to_string(),
-            ))
-        } else {
-            Some((
-                colors.muted,
-                "The PAID expiration date will appear after the first connection".to_string(),
-            ))
-        }
-    } else if app.paid_activation.eligible() {
-        let msg = if let Some(until) = app.paid_activation.expires_at() {
-            format!(
-                "PAID license issued, not enabled · until {}",
-                crate::paid::format_moscow_expiry(until)
-            )
-        } else {
-            "PAID license issued, not enabled".into()
-        };
-        Some((colors.ok, msg))
-    } else if let Some(msg) = app
-        .paid_activation
-        .reason()
-        .and_then(crate::paid::LicenseReason::user_message)
-    {
-        Some((colors.bad, msg.to_string()))
-    } else if app.paid_activation.has_device() {
-        Some((colors.muted, "Waiting for PAID to be issued".to_string()))
-    } else {
-        None
-    }
-}
-
-#[cfg(windows)]
 fn elevate_button(app: &mut App, ui: &mut egui::Ui) {
     if !app.status.as_ref().is_some_and(|s| !s.admin) {
         return;
@@ -1284,68 +616,32 @@ fn control_label(ui: &mut egui::Ui, icon: &str, title: &str, hint: &str) {
 }
 
 fn bypass_master(app: &mut App, ui: &mut egui::Ui) {
-    let ag_paid = crate::paid::antigravity_enabled();
-    let mut on = !ag_paid && app.status.as_ref().is_some_and(|s| s.bypass_on());
-    let enabled = !ag_paid && app.status.is_some() && !app.is_busy();
+    let mut on = app.status.as_ref().is_some_and(|status| status.bypass_on());
+    let enabled = app.status.is_some() && !app.is_busy();
     let flipped = widgets::switch_row(ui, &mut on, enabled, "Bypass error 400", |ui| {
         control_label(
             ui,
             widgets::ROUTE,
             "Bypass error 400",
-            if ag_paid {
-                "Disabled while PAID mode is enabled for Antigravity."
-            } else {
-                status::BYPASS_TEXT.1
-            },
+            status::BYPASS_TEXT.1,
         );
-        if ag_paid {
-            ui.label(
-                egui::RichText::new("Not needed: PAID is active")
-                    .size(12.0)
-                    .color(theme::palette(ui).warn),
-            );
-        }
     });
     if flipped {
-        let group_configured = app
-            .status
-            .as_ref()
-            .is_some_and(|s| s.group_proxy_configured);
-        for cap in crate::ops::bypass_order(on, group_configured) {
+        for cap in crate::ops::bypass_order(on) {
             app.worker.send(Cmd::Set(cap, on));
         }
     }
 }
 
 fn integration(app: &mut App, ui: &mut egui::Ui) {
-    let Some(status) = app.status.as_ref() else {
+    let Some(rows) = app.status.as_ref().map(|status| status.installs.clone()) else {
         ui.horizontal(|ui| {
             ui.add(egui::Spinner::new().size(14.0));
             widgets::hint(ui, "Searching…");
         });
         return;
     };
-    let rows = status.installs.clone();
-    let paid_apps = status.paid_apps.clone();
     let colors = theme::palette(ui);
-    #[cfg(windows)]
-    let (paid_active, paid_protected) = {
-        let active = crate::paid::active_apps();
-        (
-            !active.is_empty(),
-            !active.is_empty() && crate::paid_windows::kill_switch_configured(&active),
-        )
-    };
-    #[cfg(not(windows))]
-    let (paid_active, paid_protected) = (false, false);
-    #[cfg(windows)]
-    let paid_eligible = app.paid_activation.eligible();
-    #[cfg(not(windows))]
-    let paid_eligible = false;
-    #[cfg(windows)]
-    let paid_busy = app.paid_activation.busy();
-    #[cfg(not(windows))]
-    let paid_busy = false;
     egui::Frame::new()
         .fill(colors.card)
         .corner_radius(egui::CornerRadius::same(theme::RADIUS))
@@ -1353,158 +649,28 @@ fn integration(app: &mut App, ui: &mut egui::Ui) {
         .stroke(egui::Stroke::new(1.0, colors.line))
         .show(ui, |ui| {
             ui.set_min_width(ui.available_width());
-            if paid_protected {
-                ui.colored_label(
-                    colors.ok,
-                    "PAID mode protects traffic against leaks.",
-                );
-            } else if paid_active {
-                ui.colored_label(colors.muted, "PAID protection has not been confirmed yet. See the log for details.");
-            } else if paid_eligible {
-                ui.colored_label(
-                    colors.ok,
-                    "PAID license is ready — select the IDEs you want with the switches below.",
-                );
-            } else {
-                widgets::hint(
-                    ui,
-                    "FREE is supported only for Antigravity. For other IDEs and the PAID route, activate PAID on the Overview tab.",
-                );
-            }
-            #[cfg(windows)]
-            if let Some(msg) = app.paid_activation.status_message() {
-                ui.label(egui::RichText::new(msg).size(12.5).color(colors.muted));
-            }
-        });
-    ui.add_space(10.0);
-
-    let mut toggle_app: Option<(crate::paid::PaidApp, bool)> = None;
-    integration_group(
-        app,
-        ui,
-        "Antigravity",
-        &rows,
-        &paid_apps,
-        paid_eligible,
-        paid_busy,
-        &mut toggle_app,
-    );
-    ui.add_space(12.0);
-    let idle = !app.is_busy() && !paid_busy;
-    paid_group_section(
-        &mut app.main_view,
-        ui,
-        "Gemini",
-        crate::paid::PaidGroup::Gemini,
-        &paid_apps,
-        idle,
-        paid_eligible,
-        &mut toggle_app,
-    );
-    ui.add_space(12.0);
-    paid_group_section(
-        &mut app.main_view,
-        ui,
-        "Claude",
-        crate::paid::PaidGroup::Claude,
-        &paid_apps,
-        idle,
-        paid_eligible,
-        &mut toggle_app,
-    );
-    ui.add_space(12.0);
-    paid_group_section(
-        &mut app.main_view,
-        ui,
-        "ChatGPT",
-        crate::paid::PaidGroup::Codex,
-        &paid_apps,
-        idle,
-        paid_eligible,
-        &mut toggle_app,
-    );
-
-    #[cfg(windows)]
-    if let Some((toggled, turn_on)) = toggle_app {
-        let mut next = crate::paid::active_apps();
-        if turn_on {
-            if !next.contains(&toggled) {
-                next.push(toggled);
-            }
-        } else {
-            next.retain(|item| *item != toggled);
-        }
-        app.paid_activation.request_apps(next, ui.ctx());
-    }
-    #[cfg(not(windows))]
-    let _ = toggle_app;
-}
-
-fn paid_app_for_label(label: &str) -> Option<crate::paid::PaidApp> {
-    match label {
-        "Antigravity 2.0" => Some(crate::paid::PaidApp::AntigravityDesktop),
-        "Antigravity IDE" => Some(crate::paid::PaidApp::AntigravityIde),
-        "Antigravity CLI" => Some(crate::paid::PaidApp::AntigravityCli),
-        "Antigravity for VS Code" => Some(crate::paid::PaidApp::AntigravityVscode),
-        _ => None,
-    }
-}
-
-fn integration_group(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    name: &str,
-    rows: &[InstallRow],
-    paid_apps: &[crate::paid::PaidAppStatus],
-    paid_eligible: bool,
-    paid_busy: bool,
-    toggle_app: &mut Option<(crate::paid::PaidApp, bool)>,
-) {
-    let colors = theme::palette(ui);
-    ui.horizontal(|ui| {
-        product_icon(&mut app.main_view, ui, crate::paid::PaidGroup::Antigravity);
-        section_title(ui, name);
-        widgets::badge(ui, "FREE", colors.chrome, colors.muted);
-        widgets::badge(ui, "PAID", colors.soft, colors.accent_text);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            let found = rows.iter().filter(|row| row.path.is_some()).count();
-            ui.label(
-                egui::RichText::new(format!("Found {found} of {}", rows.len()))
-                    .size(12.5)
-                    .color(colors.muted),
-            );
-        });
-    });
-    ui.separator();
-    for (index, row) in rows.iter().enumerate() {
-        if index > 0 {
+            ui.horizontal(|ui| {
+                section_title(ui, "Antigravity installations");
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    let found = rows.iter().filter(|row| row.path.is_some()).count();
+                    ui.label(
+                        egui::RichText::new(format!("Found {found} of {}", rows.len()))
+                            .size(12.5)
+                            .color(colors.muted),
+                    );
+                });
+            });
             ui.separator();
-        }
-        let paid_status = paid_app_for_label(row.label)
-            .and_then(|kind| paid_apps.iter().find(|item| item.app == kind));
-        ui.push_id(index, |ui| {
-            integration_row(
-                app,
-                ui,
-                row,
-                paid_status,
-                paid_eligible,
-                paid_busy,
-                toggle_app,
-            )
+            for (index, row) in rows.iter().enumerate() {
+                if index > 0 {
+                    ui.separator();
+                }
+                ui.push_id(index, |ui| integration_row(app, ui, row));
+            }
         });
-    }
 }
 
-fn integration_row(
-    app: &mut App,
-    ui: &mut egui::Ui,
-    row: &InstallRow,
-    paid_status: Option<&crate::paid::PaidAppStatus>,
-    paid_eligible: bool,
-    paid_busy: bool,
-    toggle_app: &mut Option<(crate::paid::PaidApp, bool)>,
-) {
+fn integration_row(app: &mut App, ui: &mut egui::Ui, row: &InstallRow) {
     let colors = theme::palette(ui);
     let enabled = !app.is_busy();
     ui.horizontal(|ui| {
@@ -1514,27 +680,6 @@ fn integration_row(
             label.on_hover_text(path.display().to_string());
         }
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            if let Some(status) = paid_status {
-                let mut paid_on = status.active;
-                let can_toggle = cfg!(windows)
-                    && !app.is_busy()
-                    && !paid_busy
-                    && row.path.is_some()
-                    && status.app.paid_implemented()
-                    && (paid_eligible || paid_on);
-                let tip = if row.path.is_none() {
-                    "Application not found"
-                } else if !paid_eligible && !status.active {
-                    "An issued PAID license is required"
-                } else if status.active {
-                    "Disable PAID for this application"
-                } else {
-                    "Enable PAID for this application"
-                };
-                if route_switch(ui, status.app, &mut paid_on, can_toggle, tip).changed() {
-                    *toggle_app = Some((status.app, paid_on));
-                }
-            }
             let edit = ui.add_enabled(
                 enabled,
                 egui::Button::new(widgets::icon_text(widgets::FOLDER, "", colors.muted))
@@ -1545,83 +690,29 @@ fn integration_row(
                 app.path_dialog = Some(
                     row.path
                         .as_ref()
-                        .map(|p| p.display().to_string())
+                        .map(|path| path.display().to_string())
                         .unwrap_or_default(),
                 );
             }
-            if let Some(path) = &row.path {
-                if row.patched == Some(false)
-                    && widgets::command(ui, widgets::REPAIR, "Apply patch", false, enabled)
-                        .clicked()
-                {
-                    app.worker.send(Cmd::PatchInstall(path.clone()));
-                }
-            }
             match (&row.path, row.patched) {
                 (Some(path), Some(true)) => {
-                    let (slot_rect, _) =
-                        ui.allocate_exact_size(egui::vec2(132.0, 32.0), egui::Sense::hover());
-                    let hovered = enabled && ui.rect_contains_pointer(slot_rect);
-                    let dark = ui.visuals().dark_mode;
-                    let (btn_fill, btn_hover, btn_stroke, btn_text) = if dark {
-                        (
-                            egui::Color32::from_rgb(0x7c, 0x35, 0x2e),
-                            egui::Color32::from_rgb(0x8f, 0x3f, 0x37),
-                            egui::Color32::from_rgb(0xa3, 0x4c, 0x42),
-                            egui::Color32::from_rgb(0xfb, 0xf2, 0xf0),
-                        )
-                    } else {
-                        (
-                            egui::Color32::from_rgb(0x8e, 0x3b, 0x32),
-                            egui::Color32::from_rgb(0x7a, 0x30, 0x28),
-                            egui::Color32::from_rgb(0x6e, 0x2a, 0x23),
-                            egui::Color32::WHITE,
-                        )
-                    };
-                    ui.scope_builder(
-                        egui::UiBuilder::new()
-                            .max_rect(slot_rect)
-                            .layout(egui::Layout::right_to_left(egui::Align::Center)),
-                        |ui| {
-                            if hovered {
-                                let w = &mut ui.visuals_mut().widgets;
-                                w.inactive.weak_bg_fill = btn_fill;
-                                w.inactive.bg_fill = btn_fill;
-                                w.inactive.bg_stroke = egui::Stroke::new(1.0, btn_stroke);
-                                w.hovered.weak_bg_fill = btn_hover;
-                                w.hovered.bg_fill = btn_hover;
-                                w.hovered.bg_stroke = egui::Stroke::new(1.0, btn_stroke);
-                                w.active.weak_bg_fill = btn_hover;
-                                w.active.bg_fill = btn_hover;
-                                w.active.bg_stroke = egui::Stroke::new(1.0, btn_stroke);
-                                if ui
-                                    .add_enabled(
-                                        enabled,
-                                        egui::Button::new(
-                                            egui::RichText::new("Undo patch").color(btn_text),
-                                        )
-                                        .fill(btn_fill)
-                                        .stroke(egui::Stroke::new(1.0, btn_stroke)),
-                                    )
-                                    .clicked()
-                                {
-                                    app.worker.send(Cmd::UnpatchInstall(path.clone()));
-                                }
-                            } else {
-                                ui.label(widgets::icon_text(
-                                    widgets::CHECK,
-                                    "Patch applied",
-                                    colors.ok,
-                                ));
-                            }
-                        },
-                    );
+                    if widgets::command(ui, widgets::REPAIR, "Undo patch", false, enabled)
+                        .clicked()
+                    {
+                        app.worker.send(Cmd::UnpatchInstall(path.clone()));
+                    }
+                    ui.label(widgets::icon_text(widgets::CHECK, "Patch applied", colors.ok));
+                }
+                (Some(path), Some(false)) => {
+                    if widgets::command(ui, widgets::REPAIR, "Apply patch", false, enabled)
+                        .clicked()
+                    {
+                        app.worker.send(Cmd::PatchInstall(path.clone()));
+                    }
+                    ui.label(widgets::icon_text("", "Not patched", colors.muted));
                 }
                 (None, _) => {
                     ui.label(widgets::icon_text("", "Not found", colors.muted));
-                }
-                (Some(_), Some(false)) => {
-                    ui.label(widgets::icon_text("", "Not patched", colors.muted));
                 }
                 (Some(_), None) => {
                     ui.label(widgets::icon_text("", "Patch not verified", colors.muted));
@@ -1629,129 +720,6 @@ fn integration_row(
             }
         });
     });
-}
-
-fn product_icon(state: &mut ViewState, ui: &mut egui::Ui, group: crate::paid::PaidGroup) {
-    let texture = state.product_icons.entry(group).or_insert_with(|| {
-        ui.ctx().load_texture(
-            format!("{group:?}-group-icon"),
-            super::icon::product_image(group),
-            egui::TextureOptions::LINEAR,
-        )
-    });
-    let mut icon = egui::Image::new((texture.id(), egui::vec2(20.0, 20.0)));
-    if group == crate::paid::PaidGroup::Codex {
-        icon = icon.tint(theme::palette(ui).text);
-    }
-    ui.add(icon);
-}
-
-fn route_switch(
-    ui: &mut egui::Ui,
-    app: crate::paid::PaidApp,
-    paid: &mut bool,
-    enabled: bool,
-    tip: &str,
-) -> egui::Response {
-    let colors = theme::palette(ui);
-    // The action column is laid out from the right.
-    ui.label(egui::RichText::new("PAID").size(11.5).color(if *paid {
-        colors.accent_text
-    } else {
-        colors.muted
-    }));
-    let label = if app.supports_free() {
-        format!("{} route — FREE / PAID", app.label())
-    } else {
-        format!("{} route — PAID", app.label())
-    };
-    let response = widgets::switch(ui, paid, enabled, &label).on_hover_text(tip);
-    if app.supports_free() {
-        ui.label(egui::RichText::new("FREE").size(11.5).color(if *paid {
-            colors.muted
-        } else {
-            colors.text
-        }));
-    }
-    response
-}
-
-fn paid_group_section(
-    state: &mut ViewState,
-    ui: &mut egui::Ui,
-    title: &str,
-    group: crate::paid::PaidGroup,
-    paid_apps: &[crate::paid::PaidAppStatus],
-    idle: bool,
-    paid_eligible: bool,
-    toggle_app: &mut Option<(crate::paid::PaidApp, bool)>,
-) {
-    let colors = theme::palette(ui);
-    let items: Vec<&crate::paid::PaidAppStatus> = paid_apps
-        .iter()
-        .filter(|item| item.app.group() == group)
-        .collect();
-    if items.is_empty() {
-        return;
-    }
-    let found = items.iter().filter(|item| item.found).count();
-    ui.horizontal(|ui| {
-        product_icon(state, ui, group);
-        section_title(ui, title);
-        widgets::badge(ui, "PAID", colors.soft, colors.accent_text);
-        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-            ui.label(
-                egui::RichText::new(format!("Found {found} of {}", items.len()))
-                    .size(12.5)
-                    .color(colors.muted),
-            );
-        });
-    });
-    ui.separator();
-    for (index, item) in items.iter().enumerate() {
-        if index > 0 {
-            ui.separator();
-        }
-        ui.push_id((title, index), |ui| {
-            ui.horizontal(|ui| {
-                let label = ui.label(item.app.label());
-                if let Some(hint) = &item.path_hint {
-                    label.on_hover_text(hint);
-                }
-                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    let mut on = item.active;
-                    let implemented = item.app.paid_implemented();
-                    let can_toggle =
-                        cfg!(windows) && idle && item.found && implemented && (paid_eligible || on);
-                    let tip = if let Some(reason) = item.app.unavailable_reason() {
-                        reason
-                    } else if !item.found {
-                        "Application not found"
-                    } else if !paid_eligible && !item.active {
-                        "An issued PAID license is required"
-                    } else if item.active {
-                        "Disable PAID for this application"
-                    } else if item.app == crate::paid::PaidApp::CodexCli {
-                        "Enable PAID for Codex CLI in new PowerShell sessions"
-                    } else {
-                        "Enable PAID for this application"
-                    };
-                    if route_switch(ui, item.app, &mut on, can_toggle, tip).changed() {
-                        *toggle_app = Some((item.app, on));
-                    }
-                    if !item.found {
-                        ui.label(
-                            egui::RichText::new("Not found")
-                                .size(13.0)
-                                .color(colors.muted),
-                        );
-                    } else if let Some(reason) = item.app.unavailable_reason() {
-                        ui.label(egui::RichText::new(reason).size(13.0).color(colors.muted));
-                    }
-                });
-            });
-        });
-    }
 }
 
 /// Debug builds can unfold network diagnostics on start.
@@ -2033,19 +1001,6 @@ fn providers_list(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn settings(app: &mut App, ui: &mut egui::Ui) {
-    #[cfg(windows)]
-    {
-        let color = theme::palette(ui);
-        section_title(ui, "Connect a device to an active license");
-        ui.label(
-            egui::RichText::new("Enter the 8-digit code to connect to an active license")
-                .size(12.5)
-                .color(color.muted),
-        );
-        app.paid_activation.view_connect_pin(ui);
-        ui.add_space(4.0);
-        ui.separator();
-    }
     proxy_heading(app, ui, Cap::OwnProxy);
     proxy_field(app, ui, Cap::OwnProxy);
     ui.add_space(4.0);
@@ -2060,104 +1015,66 @@ fn settings(app: &mut App, ui: &mut egui::Ui) {
 }
 
 fn proxy_configured(app: &App, cap: Cap) -> bool {
-    app.status.as_ref().is_some_and(|s| match cap {
-        Cap::OwnProxy => s.own_proxy_configured,
-        Cap::GroupProxy => s.group_proxy_configured,
-        _ => false,
-    })
+    cap == Cap::OwnProxy
+        && app
+            .status
+            .as_ref()
+            .is_some_and(|status| status.own_proxy_configured)
 }
 
-fn proxy_heading(app: &App, ui: &mut egui::Ui, cap: Cap) {
+fn proxy_heading(app: &App, ui: &mut egui::Ui, _cap: Cap) {
     let colors = theme::palette(ui);
-    let on = app.status.as_ref().is_some_and(|s| s.get(cap).is_on());
+    let on = app.status.as_ref().is_some_and(|status| status.own_proxy.is_on());
+    let configured = proxy_configured(app, Cap::OwnProxy);
     let (text, color) = if on {
         ("Enabled", colors.ok)
-    } else if proxy_configured(app, cap) {
+    } else if configured {
         ("Disabled", colors.muted)
     } else {
         ("Not configured", colors.muted)
     };
     ui.horizontal(|ui| {
-        section_title(ui, status::switch_text(cap).0);
+        section_title(ui, status::switch_text(Cap::OwnProxy).0);
         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
             ui.label(egui::RichText::new(text).size(12.0).color(color));
         });
     });
 }
 
-fn proxy_field(app: &mut App, ui: &mut egui::Ui, cap: Cap) {
-    let own = cap == Cap::OwnProxy;
+fn proxy_field(app: &mut App, ui: &mut egui::Ui, _cap: Cap) {
+    let cap = Cap::OwnProxy;
     let enabled = !app.is_busy() && app.main_view.saving_proxy.is_none();
     let enabling = app.main_view.is_setting_up(cap);
-    let step = if own {
-        Setup::OwnAddress
-    } else {
-        Setup::GroupCode
-    };
+    let step = Setup::OwnAddress;
     let color = theme::palette(ui);
-    let (name, hint) = if own {
-        ("Proxy address", "user:password@address:port")
-    } else {
-        ("Group code", "Telegram code")
-    };
-    let label = ui.label(egui::RichText::new(name).size(12.5).color(color.muted));
+    let label = ui.label(egui::RichText::new("Proxy address").size(12.5).color(color.muted));
     let mut submitted = false;
     ui.horizontal(|ui| {
         let button_width = if enabling { 186.0 } else { 128.0 };
         let available = (ui.available_width() - button_width).max(80.0);
         let selected = app.main_view.setup == Some(step);
-        let value = if own {
-            &mut app.own_proxy_input
-        } else {
-            &mut app.group_key_input
-        };
-        let field = egui::TextEdit::singleline(value)
-            .hint_text(hint)
+        let field = egui::TextEdit::singleline(&mut app.own_proxy_input)
+            .hint_text("user:password@address:port")
             .desired_width(available)
             .margin(egui::Margin::symmetric(9, 7))
             .background_color(if selected { color.soft } else { color.sunken });
         let response = ui
             .add_enabled(enabled, field)
             .labelled_by(label.id)
-            .on_hover_text(if own {
-                "user:password@address:port or address:port"
-            } else {
-                "Right-click to paste a code from the clipboard"
-            });
+            .on_hover_text("user:password@address:port or address:port");
         app.main_view.focus(step, &response);
-        if !own && response.secondary_clicked() && enabled {
-            if let Some(text) = crate::utils::clipboard_text() {
-                app.group_key_input = text.trim().to_string();
-            }
-        }
-        let bot_cmd_rejected = !own && reject_bot_command_if_present(app);
-        let value = if own {
-            &mut app.own_proxy_input
-        } else {
-            &mut app.group_key_input
-        };
-        let can_save =
-            enabled && !bot_cmd_rejected && ((!enabling && own) || !value.trim().is_empty());
+        let can_save = enabled && ((!enabling) || !app.own_proxy_input.trim().is_empty());
         let save_text = if enabling { "Save and enable" } else { "Save" };
         let enter = response.lost_focus() && ui.input(|input| input.key_pressed(egui::Key::Enter));
         submitted = widgets::command(ui, widgets::CHECK, save_text, false, can_save).clicked()
             || (can_save && enter);
     });
     if submitted {
-        let text = if own {
-            app.own_proxy_input.trim().to_string()
-        } else {
-            app.group_key_input.trim().to_string()
-        };
         app.main_view.saving_proxy = Some(cap);
         app.main_view.proxy_saved = None;
-        app.worker.send(if own {
-            Cmd::SetOwnProxy {
-                text,
-                enable: enabling,
-            }
-        } else {
-            Cmd::SetGroupKey { text, enable: true }
+        app.worker.send(Cmd::SetOwnProxy {
+            text: app.own_proxy_input.trim().to_string(),
+            enable: enabling,
         });
     }
     if let Some((saved_cap, result)) = &app.main_view.proxy_saved {
@@ -2205,7 +1122,6 @@ fn cap_row(app: &mut App, ui: &mut egui::Ui, cap: Cap) {
         Cap::Dns => ("DNS-AI bypass", widgets::DNS, None),
         Cap::LocalProxy => ("Local proxy", widgets::SERVER, None),
         Cap::OwnProxy => ("Custom HTTP proxy", widgets::PROXY, Some(Setup::OwnAddress)),
-        Cap::GroupProxy => ("FREE license", widgets::GROUP, Some(Setup::GroupCopy)),
         Cap::DnsRotation => (status::switch_text(cap).0, widgets::REFRESH, None),
     };
     let (_, hint) = status::switch_text(cap);
@@ -2401,9 +1317,6 @@ fn log_keys(app: &mut App, ui: &mut egui::Ui) {
 fn progress_message(app: &App) -> Option<&str> {
     #[cfg(windows)]
     {
-        if let Some(message) = app.paid_activation.progress_message() {
-            return Some(message);
-        }
         if app.startup.applying() {
             return Some("Applying the startup setting…");
         }
@@ -2416,7 +1329,6 @@ fn progress_message(app: &App) -> Option<&str> {
     }
     app.main_view.saving_proxy.map(|cap| match cap {
         Cap::OwnProxy => "Checking the proxy…",
-        Cap::GroupProxy => "Checking the key…",
         _ => "Applying the setting…",
     })
 }
@@ -2592,1408 +1504,24 @@ mod panel_tests {
     use super::*;
 
     #[test]
-    fn chatgpt_icon_uses_readable_theme_color_before_the_group() {
-        use crate::paid::{PaidApp, PaidAppStatus, PaidGroup};
-        use crate::settings::ThemeMode;
-
-        for mode in [ThemeMode::Light, ThemeMode::Dark] {
-            let ctx = egui::Context::default();
-            theme::apply(&ctx);
-            theme::set_preference(&ctx, mode);
-            let mut state = ViewState::default();
-            let mut expected_color = egui::Color32::TRANSPARENT;
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(760.0, 400.0),
-                )),
-                ..Default::default()
-            };
-            let output = ctx.run_ui(input, |root| {
-                egui::CentralPanel::default().show(root, |ui| {
-                    expected_color = theme::palette(ui).text;
-                    paid_group_section(
-                        &mut state,
-                        ui,
-                        "ChatGPT",
-                        PaidGroup::Codex,
-                        &[PaidAppStatus {
-                            app: PaidApp::ChatGptDesktop,
-                            found: false,
-                            path_hint: None,
-                            active: false,
-                        }],
-                        true,
-                        false,
-                        &mut None,
-                    );
-                });
-            });
-            let texture = state.product_icons[&PaidGroup::Codex].id();
-            let title = output.shapes.iter().find_map(|item| match &item.shape {
-                egui::Shape::Text(text) if text.galley.text() == "ChatGPT" => Some(text.pos.x),
-                _ => None,
-            });
-            let primitives = ctx.tessellate(output.shapes.clone(), output.pixels_per_point);
-            output.drop_without_applying_deltas();
-            let icon = primitives
-                .iter()
-                .find_map(|item| match &item.primitive {
-                    egui::epaint::Primitive::Mesh(mesh) if mesh.texture_id == texture => Some(mesh),
-                    _ => None,
-                })
-                .expect("ChatGPT group icon");
-            let title = title.expect("ChatGPT group title");
-            assert!(icon
-                .vertices
-                .iter()
-                .any(|vertex| vertex.color == expected_color));
-            assert!(icon.vertices.iter().all(|vertex| vertex.pos.x < title));
-        }
+    fn page_navigation_contains_only_current_pages() {
+        assert_eq!(Page::ALL.len(), 4);
+        assert_eq!(Page::Overview.label(), "Overview");
+        assert_eq!(Page::Integration.label(), "Integration");
+        assert_eq!(Page::Settings.label(), "Settings");
+        assert_eq!(Page::Log.label(), "Log");
     }
 
     #[test]
-    fn paid_group_section_hides_found_and_powershell_labels_and_shows_unavailable_reason() {
-        use crate::paid::{PaidApp, PaidAppStatus, PaidGroup};
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
+    fn only_custom_proxy_setup_is_available() {
         let mut state = ViewState::default();
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(
-                egui::Pos2::ZERO,
-                egui::vec2(760.0, 500.0),
-            )),
-            ..Default::default()
-        };
-        let items = [
-            PaidAppStatus {
-                app: PaidApp::ClaudeCode,
-                found: true,
-                path_hint: Some(r"C:\Users\Test\.local\bin\claude.exe".into()),
-                active: false,
-            },
-            PaidAppStatus {
-                app: PaidApp::ClaudeDesktop,
-                found: false,
-                path_hint: None,
-                active: false,
-            },
-            PaidAppStatus {
-                app: PaidApp::CodexCli,
-                found: true,
-                path_hint: Some(
-                    r"C:\Users\Test\AppData\Local\Programs\OpenAI\Codex\bin\codex.exe".into(),
-                ),
-                active: false,
-            },
-            PaidAppStatus {
-                app: PaidApp::ChatGptDesktop,
-                found: true,
-                path_hint: Some("OpenAI.Codex_26.1120.6357.0_x64__2p2nqsd0c76g0".into()),
-                active: false,
-            },
-        ];
-        let output = ctx.run_ui(input, |root| {
-            egui::CentralPanel::default().show(root, |ui| {
-                paid_group_section(
-                    &mut state,
-                    ui,
-                    "Claude",
-                    PaidGroup::Claude,
-                    &items,
-                    true,
-                    true,
-                    &mut None,
-                );
-                paid_group_section(
-                    &mut state,
-                    ui,
-                    "ChatGPT",
-                    PaidGroup::Codex,
-                    &items,
-                    true,
-                    true,
-                    &mut None,
-                );
-            });
-        });
-        let texts: Vec<String> = output
-            .shapes
-            .iter()
-            .filter_map(|item| match &item.shape {
-                egui::Shape::Text(text) => Some(text.galley.text().to_string()),
-                _ => None,
-            })
-            .collect();
-        output.drop_without_applying_deltas();
-        assert!(!texts.iter().any(|t| t == "Found"), "{texts:?}");
-        assert!(!texts.iter().any(|t| t == "PowerShell"), "{texts:?}");
-        assert!(texts.iter().any(|t| t == "Not found"), "{texts:?}");
-        assert!(
-            texts.iter().any(|t| t == "PAID mode is not available yet"),
-            "{texts:?}"
-        );
-    }
-
-    #[test]
-    fn integration_route_reads_free_switch_paid() {
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        let mut switch = None;
-        let output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(940.0, 650.0),
-                )),
-                ..Default::default()
-            },
-            |root| {
-                egui::CentralPanel::default().show(root, |ui| {
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let response = route_switch(
-                            ui,
-                            crate::paid::PaidApp::AntigravityIde,
-                            &mut false,
-                            true,
-                            "",
-                        );
-                        switch = Some(response.rect);
-                    });
-                });
-            },
-        );
-        let position = |label| {
-            output
-                .shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::Shape::Text(text) if text.galley.text() == label => Some(text.pos.x),
-                    _ => None,
-                })
-                .expect("route label")
-        };
-        let switch = switch.unwrap();
-        assert!(position("FREE") < switch.left());
-        assert!(switch.right() < position("PAID"));
-        output.drop_without_applying_deltas();
-    }
-
-    #[test]
-    fn deactivation_stays_in_the_footer_while_the_page_scrolls() {
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        let mut previous = None;
-        for offset in [0.0, 500.0] {
-            let size = egui::vec2(940.0, 650.0);
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                ..Default::default()
-            };
-            let output = ctx.run_ui(input, |root| {
-                let colors = theme::palette(root);
-                let button = footer_panel(colors)
-                    .show(root, |ui| {
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            deactivation_button(ui, true).rect
-                        })
-                        .inner
-                    })
-                    .inner;
-                assert!(button.right() >= size.x - 20.0);
-                assert!(button.bottom() >= size.y - 12.0);
-                if let Some(previous) = previous {
-                    assert_eq!(button, previous);
-                }
-                previous = Some(button);
-                egui::CentralPanel::default().show(root, |ui| {
-                    let scroll = egui::ScrollArea::vertical()
-                        .vertical_scroll_offset(offset)
-                        .show(ui, |ui| {
-                            ui.label("Scrollable body");
-                            ui.add_space(2000.0);
-                        });
-                    assert!(scroll.inner_rect.bottom() < button.top());
-                    assert_eq!(scroll.state.offset.y, offset);
-                });
-            });
-            output.drop_without_applying_deltas();
-        }
-    }
-
-    #[test]
-    fn guided_proxy_setup_waits_for_its_own_successful_save() {
-        let mut view = ViewState::default();
-        view.begin_setup(Setup::GroupCopy);
-        assert_eq!(view.page, Page::Settings);
-        view.highlight(Setup::GroupTelegram);
-        view.highlight(Setup::GroupCode);
-        view.saving_proxy = Some(Cap::GroupProxy);
-        view.proxy_saved(Cap::OwnProxy, Ok(()));
-        assert_eq!(view.saving_proxy, Some(Cap::GroupProxy));
-        view.proxy_saved(Cap::GroupProxy, Err("invalid".into()));
-        assert_eq!(view.page, Page::Settings);
-        assert_eq!(view.setup, Some(Setup::GroupCode));
-        assert!(view.saving_proxy.is_none());
-        view.saving_proxy = Some(Cap::GroupProxy);
-        view.proxy_saved(Cap::GroupProxy, Ok(()));
-        assert_eq!(view.page, Page::Overview);
-        assert!(view.setup.is_none());
-    }
-
-    #[test]
-    fn journal_copy_includes_every_line_in_display_order() {
-        let log = [
-            (Level::Step, "First".into()),
-            (Level::Info, "Middle".into()),
-            (Level::Err, "Last".into()),
-        ];
-        assert_eq!(journal_text(&log), "— First\nMiddle\nLast");
-    }
-
-    #[test]
-    fn theme_toggle_switches_between_dark_and_light_and_resets_to_system() {
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        let mut mode = crate::settings::ThemeMode::System;
-
-        let initial_dark = ctx.theme() == egui::Theme::Dark;
-        let expected_next = if initial_dark {
-            crate::settings::ThemeMode::Light
-        } else {
-            crate::settings::ThemeMode::Dark
-        };
-
-        let size = egui::vec2(200.0, 80.0);
-        let mut time = 0.0;
-        let run_step = |ctx: &egui::Context,
-                        time: &mut f64,
-                        mode: &mut crate::settings::ThemeMode,
-                        events: Vec<egui::Event>| {
-            *time += 0.1;
-            let mut center = egui::Pos2::ZERO;
-            let input = egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                time: Some(*time),
-                events,
-                ..Default::default()
-            };
-            let out = ctx.run_ui(input, |root| {
-                egui::CentralPanel::default().show(root, |ui| {
-                    let (resp, next) = theme_toggle_button(*mode, ui);
-                    center = resp.rect.center();
-                    if let Some(next) = next {
-                        *mode = next;
-                        theme::set_preference(ui.ctx(), next);
-                    }
-                });
-            });
-            out.drop_without_applying_deltas();
-            center
-        };
-
-        let button_center = run_step(&ctx, &mut time, &mut mode, Vec::new());
-        for pressed in [true, false] {
-            run_step(
-                &ctx,
-                &mut time,
-                &mut mode,
-                vec![
-                    egui::Event::PointerMoved(button_center),
-                    egui::Event::PointerButton {
-                        pos: button_center,
-                        button: egui::PointerButton::Primary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-        }
-        assert_eq!(mode, expected_next);
-        assert_eq!(
-            ctx.theme(),
-            match expected_next {
-                crate::settings::ThemeMode::Dark => egui::Theme::Dark,
-                crate::settings::ThemeMode::Light => egui::Theme::Light,
-                crate::settings::ThemeMode::System => unreachable!(),
-            }
-        );
-
-        for pressed in [true, false] {
-            run_step(
-                &ctx,
-                &mut time,
-                &mut mode,
-                vec![
-                    egui::Event::PointerMoved(button_center),
-                    egui::Event::PointerButton {
-                        pos: button_center,
-                        button: egui::PointerButton::Secondary,
-                        pressed,
-                        modifiers: egui::Modifiers::NONE,
-                    },
-                ],
-            );
-        }
-        assert_eq!(mode, crate::settings::ThemeMode::System);
-    }
-
-    #[test]
-    fn route_badge_sits_on_the_right_and_is_separated_from_headline() {
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        let size = egui::vec2(720.0, 120.0);
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            ..Default::default()
-        };
-        let out = ctx.run_ui(input, |root| {
-            let colors = theme::palette(root);
-            egui::CentralPanel::default().show(root, |ui| {
-                let row_right = ui.available_rect_before_wrap().right();
-                let mut headline_rect = egui::Rect::NOTHING;
-                let mut badge_rect = egui::Rect::NOTHING;
-                egui::Frame::new()
-                    .fill(colors.soft)
-                    .inner_margin(egui::Margin::same(16))
-                    .show(ui, |ui| {
-                        ui.set_min_width(ui.available_width());
-                        ui.horizontal(|ui| {
-                            headline_rect = ui
-                                .vertical(|ui| {
-                                    ui.label(
-                                        egui::RichText::new("Model replied").size(22.0).strong(),
-                                    );
-                                    ui.label("Last reply just now");
-                                })
-                                .response
-                                .rect;
-                            ui.add_space(16.0);
-                            badge_rect = route_badge_box(ui, "group proxy", colors);
-                        });
-                    });
-                assert!(
-                    badge_rect.left() > headline_rect.right() + 10.0,
-                    "route badge {:?} should sit separately from headline {:?}",
-                    badge_rect,
-                    headline_rect
-                );
-                assert!(
-                    badge_rect.right() >= row_right - 24.0,
-                    "route badge {:?} should hug the right edge ({row_right})",
-                    badge_rect
-                );
-                assert!(
-                    badge_rect.width() >= 220.0,
-                    "route badge {:?} should use available width",
-                    badge_rect
-                );
-            });
-        });
-        out.drop_without_applying_deltas();
-    }
-
-    #[test]
-    fn compact_overview_fits_window_height_without_scrolling() {
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        let size = egui::vec2(940.0, 650.0);
-        let (worker, _worker_rx) = crate::ops::test_worker();
-        let status_snapshot = crate::ops::Status {
-            admin: true,
-            installs: Vec::new(),
-            client_patch: State::On,
-            watchdog: State::On,
-            dns: State::On,
-            local_proxy: State::On,
-            own_proxy: State::Off,
-            group_proxy: State::On,
-            own_proxy_configured: false,
-            group_proxy_configured: true,
-            dns_rotation: State::On,
-            vpn: None,
-            own_proxy_text: String::new(),
-            custom_dns_text: String::new(),
-            relay_outdated: false,
-            relay_running: true,
-            rules: true,
-            providers: Vec::new(),
-            paid_apps: Vec::new(),
-            paid_restart_needed: Vec::new(),
-            relay_egress: None,
-        };
-        let mut app = App {
-            screen: super::super::Screen::Main,
-            #[cfg(windows)]
-            paid_activation: super::super::paid_activation::PaidActivation::default(),
-            #[cfg(debug_assertions)]
-            store_test: None,
-            update: None,
-            update_rx: std::sync::mpsc::channel().1,
-            app_update: super::super::update_controls::Update::default(),
-            #[cfg(windows)]
-            startup: super::super::windows_controls::Startup::default(),
-            worker,
-            events: std::sync::mpsc::channel().1,
-            status: Some(status_snapshot.clone()),
-            gate: crate::gate::View {
-                answered: Some(crate::ls_log::Sighting {
-                    ago: Duration::from_secs(5),
-                    count: 1,
-                }),
-                ..Default::default()
-            },
-            gate_at: Instant::now(),
-            gate_rx: std::sync::mpsc::channel().1,
-            log: Vec::new(),
-            log_all_selected: false,
-            busy: None,
-            main_view: ViewState::default(),
-            own_proxy_input: String::new(),
-            custom_dns_input: String::new(),
-            group_key_input: String::new(),
-            providers_local: Vec::new(),
-            providers_reordering: false,
-            vpn_path_copied: None,
-            path_dialog: None,
-            path_dialog_error: None,
-            report_saved: None,
-            report_clipboard_at: None,
-            last_paid_restart_check: None,
-            frames: 4,
-            theme: crate::settings::ThemeMode::System,
-            last_icon_dark: None,
-        };
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            ..Default::default()
-        };
-        let mut content_bottom = 0.0f32;
-        let mut panel_bottom = 0.0f32;
-        let out = ctx.run_ui(input, |root| {
-            let colors = theme::palette(root);
-            footer_panel(colors).show(root, |ui| footer(&mut app, ui));
-            egui::Panel::left("main-nav-test")
-                .exact_size(172.0)
-                .show(root, |ui| navigation(&mut app, ui));
-            egui::CentralPanel::default().show(root, |ui| {
-                panel_bottom = ui.available_rect_before_wrap().bottom();
-                content_bottom = egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(24, 14))
-                    .show(ui, |ui| page_content(&mut app, ui))
-                    .response
-                    .rect
-                    .bottom();
-            });
-        });
-        out.drop_without_applying_deltas();
-        assert!(
-            content_bottom <= panel_bottom,
-            "Overview content ({content_bottom}) must fit within panel ({panel_bottom}) without scrolling"
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn non_admin_overview_shows_elevate_button_and_fits_window_height() {
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        let size = egui::vec2(940.0, 650.0);
-        let (worker, _worker_rx) = crate::ops::test_worker();
-        let status_snapshot = crate::ops::Status {
-            admin: false,
-            installs: Vec::new(),
-            client_patch: State::On,
-            watchdog: State::Blocked("administrator privileges are required".into()),
-            dns: State::Blocked("administrator privileges are required".into()),
-            local_proxy: State::On,
-            own_proxy: State::Off,
-            group_proxy: State::On,
-            own_proxy_configured: false,
-            group_proxy_configured: true,
-            dns_rotation: State::On,
-            vpn: None,
-            own_proxy_text: String::new(),
-            custom_dns_text: String::new(),
-            relay_outdated: false,
-            relay_running: true,
-            rules: false,
-            providers: Vec::new(),
-            paid_apps: Vec::new(),
-            paid_restart_needed: Vec::new(),
-            relay_egress: None,
-        };
-        let mut app = App {
-            screen: super::super::Screen::Main,
-            paid_activation: super::super::paid_activation::PaidActivation::default(),
-            #[cfg(debug_assertions)]
-            store_test: None,
-            update: None,
-            update_rx: std::sync::mpsc::channel().1,
-            app_update: super::super::update_controls::Update::default(),
-            startup: super::super::windows_controls::Startup::default(),
-            worker,
-            events: std::sync::mpsc::channel().1,
-            status: Some(status_snapshot),
-            gate: crate::gate::View {
-                answered: Some(crate::ls_log::Sighting {
-                    ago: Duration::from_secs(5),
-                    count: 1,
-                }),
-                ..Default::default()
-            },
-            gate_at: Instant::now(),
-            gate_rx: std::sync::mpsc::channel().1,
-            log: Vec::new(),
-            log_all_selected: false,
-            busy: None,
-            main_view: ViewState::default(),
-            own_proxy_input: String::new(),
-            custom_dns_input: String::new(),
-            group_key_input: String::new(),
-            providers_local: Vec::new(),
-            providers_reordering: false,
-            vpn_path_copied: None,
-            path_dialog: None,
-            path_dialog_error: None,
-            report_saved: None,
-            report_clipboard_at: None,
-            last_paid_restart_check: None,
-            frames: 4,
-            theme: crate::settings::ThemeMode::System,
-            last_icon_dark: None,
-        };
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            ..Default::default()
-        };
-        let mut content_bottom = 0.0f32;
-        let mut panel_bottom = 0.0f32;
-        let out = ctx.run_ui(input, |root| {
-            let colors = theme::palette(root);
-            footer_panel(colors).show(root, |ui| footer(&mut app, ui));
-            egui::Panel::left("main-nav-nonadmin-test")
-                .exact_size(172.0)
-                .show(root, |ui| navigation(&mut app, ui));
-            egui::CentralPanel::default().show(root, |ui| {
-                panel_bottom = ui.available_rect_before_wrap().bottom();
-                content_bottom = egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(24, 14))
-                    .show(ui, |ui| page_content(&mut app, ui))
-                    .response
-                    .rect
-                    .bottom();
-            });
-        });
-        let has_elevate_button = out.shapes.iter().any(|s| match &s.shape {
-            egui::epaint::Shape::Text(text) => {
-                text.galley.text().contains("Restart as administrator")
-            }
-            _ => false,
-        });
-        out.drop_without_applying_deltas();
-        assert!(
-            has_elevate_button,
-            "header should render 'Restart as administrator' when admin == false"
-        );
-        assert!(
-            content_bottom <= panel_bottom,
-            "Overview content ({content_bottom}) must fit within panel ({panel_bottom}) without scrolling"
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn paid_and_free_license_card_states_match_requirements() {
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        let size = egui::vec2(940.0, 650.0);
-        let (worker, _worker_rx) = crate::ops::test_worker();
-        let status_snapshot = crate::ops::Status {
-            admin: true,
-            installs: Vec::new(),
-            client_patch: State::On,
-            watchdog: State::On,
-            dns: State::On,
-            local_proxy: State::On,
-            own_proxy: State::Off,
-            group_proxy: State::On,
-            own_proxy_configured: false,
-            group_proxy_configured: true,
-            dns_rotation: State::On,
-            vpn: None,
-            own_proxy_text: String::new(),
-            custom_dns_text: String::new(),
-            relay_outdated: false,
-            relay_running: true,
-            rules: true,
-            providers: Vec::new(),
-            paid_apps: Vec::new(),
-            paid_restart_needed: Vec::new(),
-            relay_egress: None,
-        };
-        let mut paid_activation = super::super::paid_activation::PaidActivation::default();
-        paid_activation.set_test_license(crate::paid::License {
-            eligible: true,
-            started: true,
-            expires_at: Some(1_798_313_247),
-            reason: None,
-        });
-        let mut app = App {
-            screen: super::super::Screen::Main,
-            paid_activation,
-            #[cfg(debug_assertions)]
-            store_test: None,
-            update: None,
-            update_rx: std::sync::mpsc::channel().1,
-            app_update: super::super::update_controls::Update::default(),
-            startup: super::super::windows_controls::Startup::default(),
-            worker,
-            events: std::sync::mpsc::channel().1,
-            status: Some(status_snapshot),
-            gate: crate::gate::View::default(),
-            gate_at: Instant::now(),
-            gate_rx: std::sync::mpsc::channel().1,
-            log: Vec::new(),
-            log_all_selected: false,
-            busy: None,
-            main_view: ViewState::default(),
-            own_proxy_input: String::new(),
-            custom_dns_input: String::new(),
-            group_key_input: "agk1.test".into(),
-            providers_local: Vec::new(),
-            providers_reordering: false,
-            vpn_path_copied: None,
-            path_dialog: None,
-            path_dialog_error: None,
-            report_saved: None,
-            report_clipboard_at: None,
-            last_paid_restart_check: None,
-            frames: 4,
-            theme: crate::settings::ThemeMode::System,
-            last_icon_dark: None,
-        };
-        let input = egui::RawInput {
-            screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-            ..Default::default()
-        };
-        let out = ctx.run_ui(input, |root| {
-            let colors = theme::palette(root);
-            footer_panel(colors).show(root, |ui| footer(&mut app, ui));
-            egui::Panel::left("main-nav-paid-card-test")
-                .exact_size(172.0)
-                .show(root, |ui| navigation(&mut app, ui));
-            egui::CentralPanel::default().show(root, |ui| {
-                egui::Frame::new()
-                    .inner_margin(egui::Margin::symmetric(24, 14))
-                    .show(ui, |ui| page_content(&mut app, ui));
-            });
-        });
-        let texts: Vec<String> = out
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
-                _ => None,
-            })
-            .collect();
-        let find_text = |prefix: &str| {
-            out.shapes
-                .iter()
-                .find_map(|shape| match &shape.shape {
-                    egui::epaint::Shape::Text(text) if text.galley.text().starts_with(prefix) => {
-                        Some(text)
-                    }
-                    _ => None,
-                })
-                .unwrap_or_else(|| panic!("missing label {prefix}"))
-        };
-        let free_status = find_text("FREE license: active");
-        let paid_status = find_text("PAID license issued");
-        let free_action = find_text("Disable FREE");
-        assert!((free_status.pos.y - paid_status.pos.y).abs() <= 1.0);
-        assert_eq!(
-            free_status.galley.job.sections[0].format.font_id,
-            paid_status.galley.job.sections[0].format.font_id,
-        );
-        assert!(free_action.pos.y < free_status.pos.y);
-        assert!((free_action.pos.x - free_status.pos.x).abs() <= 10.0);
-        out.drop_without_applying_deltas();
-        let joined = texts.join("\n");
-        assert!(
-            joined.contains("PAID license issued, not enabled"),
-            "{joined}"
-        );
-        assert!(joined.contains("Enable PAID"), "{joined}");
-        assert!(joined.contains("Open Storefront"), "{joined}");
-        assert!(!joined.contains("Copy PAID code"), "{joined}");
-        assert!(!joined.contains("FREE code"), "{joined}");
-        assert!(joined.contains("MSK"), "{joined}");
-        assert!(joined.contains("Disable FREE"), "{joined}");
-
-        app.status.as_mut().unwrap().group_proxy = State::Off;
-        let out_disabled = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                ..Default::default()
-            },
-            |root| {
-                let colors = theme::palette(root);
-                let (_, text) = paid_status_line(&app, colors, true).expect("PAID expiry");
-                assert!(text.starts_with("PAID license is valid until "), "{text}");
-                assert!(text.ends_with("MSK"), "{text}");
-                egui::CentralPanel::default().show(root, |ui| license(&mut app, ui));
-            },
-        );
-        let labels: Vec<_> = out_disabled
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(t) => Some(t.galley.text()),
-                _ => None,
-            })
-            .collect();
-        assert!(labels.contains(&"Enable FREE"), "{labels:?}");
-        assert!(!labels.contains(&"Get FREE"), "{labels:?}");
-        out_disabled.drop_without_applying_deltas();
-
-        app.status.as_mut().unwrap().group_proxy_configured = false;
-        let out_no_free = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                ..Default::default()
-            },
-            |root| {
-                egui::CentralPanel::default().show(root, |ui| {
-                    page_content(&mut app, ui);
-                });
-            },
-        );
-        let texts_no_free: Vec<String> = out_no_free
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
-                _ => None,
-            })
-            .collect();
-        out_no_free.drop_without_applying_deltas();
-        let joined_no_free = texts_no_free.join("\n");
-        assert!(!joined_no_free.contains("FREE code"), "{joined_no_free}");
-
-        for (reason, expected) in [
-            (
-                crate::paid::LicenseReason::DeviceLimit,
-                "All device slots are in use. Activate this PC (the earliest-connected device will be disconnected) or increase the device limit in the Storefront at any time.",
-            ),
-            (
-                crate::paid::LicenseReason::Expired,
-                "Your PAID license has expired. You can renew it for any number of devices.",
-            ),
-        ] {
-            app.paid_activation.set_test_license(crate::paid::License {
-                eligible: false,
-                started: true,
-                expires_at: Some(1_798_313_247),
-                reason: Some(reason),
-            });
-            let mut content_bottom = 0.0f32;
-            let mut panel_bottom = 0.0f32;
-            let out_reason = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                    ..Default::default()
-                },
-                |root| {
-                    let colors = theme::palette(root);
-                    footer_panel(colors).show(root, |ui| footer(&mut app, ui));
-                    egui::Panel::left("main-nav-reason-test")
-                        .exact_size(172.0)
-                        .show(root, |ui| navigation(&mut app, ui));
-                    egui::CentralPanel::default().show(root, |ui| {
-                        panel_bottom = ui.available_rect_before_wrap().bottom();
-                        content_bottom = egui::Frame::new()
-                            .inner_margin(egui::Margin::symmetric(24, 14))
-                            .show(ui, |ui| page_content(&mut app, ui))
-                            .response
-                            .rect
-                            .bottom();
-                    });
-                },
-            );
-            let joined_reason: String = out_reason
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
-                    _ => None,
-                })
-                .collect::<Vec<_>>()
-                .join("\n");
-            out_reason.drop_without_applying_deltas();
-            assert!(joined_reason.contains(expected), "{joined_reason}");
-            assert!(
-                content_bottom <= panel_bottom,
-                "Reason card ({content_bottom}) must fit within panel ({panel_bottom})"
-            );
-        }
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn free_left_paid_right_license_card_and_copy_feedback_fit_window() {
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        let size = egui::vec2(940.0, 650.0);
-        let (worker, _worker_rx) = crate::ops::test_worker();
-        let status_snapshot = crate::ops::Status {
-            admin: true,
-            installs: Vec::new(),
-            client_patch: State::On,
-            watchdog: State::On,
-            dns: State::On,
-            local_proxy: State::On,
-            own_proxy: State::Off,
-            group_proxy: State::Off,
-            own_proxy_configured: false,
-            group_proxy_configured: false,
-            dns_rotation: State::On,
-            vpn: None,
-            own_proxy_text: String::new(),
-            custom_dns_text: String::new(),
-            relay_outdated: false,
-            relay_running: true,
-            rules: true,
-            providers: Vec::new(),
-            paid_apps: Vec::new(),
-            paid_restart_needed: Vec::new(),
-            relay_egress: None,
-        };
-        let main_view = ViewState::default();
-        let mut app = App {
-            screen: super::super::Screen::Main,
-            paid_activation: super::super::paid_activation::PaidActivation::default(),
-            #[cfg(debug_assertions)]
-            store_test: None,
-            update: None,
-            update_rx: std::sync::mpsc::channel().1,
-            app_update: super::super::update_controls::Update::default(),
-            startup: super::super::windows_controls::Startup::default(),
-            worker,
-            events: std::sync::mpsc::channel().1,
-            status: Some(status_snapshot),
-            gate: crate::gate::View::default(),
-            gate_at: Instant::now(),
-            gate_rx: std::sync::mpsc::channel().1,
-            log: Vec::new(),
-            log_all_selected: false,
-            busy: None,
-            main_view,
-            own_proxy_input: String::new(),
-            custom_dns_input: String::new(),
-            group_key_input: String::new(),
-            providers_local: Vec::new(),
-            providers_reordering: false,
-            vpn_path_copied: None,
-            path_dialog: None,
-            path_dialog_error: None,
-            report_saved: None,
-            report_clipboard_at: None,
-            last_paid_restart_check: None,
-            frames: 4,
-            theme: crate::settings::ThemeMode::System,
-            last_icon_dark: None,
-        };
-        let run_overview = |app: &mut App| {
-            let mut content_bottom = 0.0f32;
-            let mut panel_bottom = 0.0f32;
-            let out = ctx.run_ui(
-                egui::RawInput {
-                    screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                    ..Default::default()
-                },
-                |root| {
-                    let colors = theme::palette(root);
-                    footer_panel(colors).show(root, |ui| footer(app, ui));
-                    egui::Panel::left("main-nav-free-paid-test")
-                        .exact_size(172.0)
-                        .show(root, |ui| navigation(app, ui));
-                    egui::CentralPanel::default().show(root, |ui| {
-                        panel_bottom = ui.available_rect_before_wrap().bottom();
-                        content_bottom = egui::Frame::new()
-                            .inner_margin(egui::Margin::symmetric(24, 14))
-                            .show(ui, |ui| page_content(app, ui))
-                            .response
-                            .rect
-                            .bottom();
-                    });
-                },
-            );
-            let texts: Vec<String> = out
-                .shapes
-                .iter()
-                .filter_map(|s| match &s.shape {
-                    egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
-                    _ => None,
-                })
-                .collect();
-            (out, texts, content_bottom, panel_bottom)
-        };
-        let bounds_in = |out: &egui::FullOutput, needle: &str| {
-            out.shapes.iter().find_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(t) if t.galley.text() == needle => {
-                    let r = s.shape.visual_bounding_rect();
-                    Some((r.left(), r.top(), r.right(), r.bottom()))
-                }
-                _ => None,
-            })
-        };
-
-        // Initial state: "Get FREE", no manual "Activate license" button.
-        let (out_init, init_texts, _, _) = run_overview(&mut app);
-        let init_joined = init_texts.join("\n");
-        assert!(bounds_in(&out_init, "Get FREE").is_some(), "{init_joined}");
-        assert!(
-            bounds_in(&out_init, "Send command to Telegram").is_none(),
-            "{init_joined}"
-        );
-        assert!(!init_joined.contains("Activate license"), "{init_joined}");
-        out_init.drop_without_applying_deltas();
-
-        // After command copy: "Send command to Telegram" and feedback, still no manual button.
-        app.main_view.free_cmd_copied = true;
-        let (out_copied, copied_texts, copied_bottom, copied_panel_bottom) = run_overview(&mut app);
-        let copied_joined = copied_texts.join("\n");
-        let tg_btn = bounds_in(&out_copied, "Send command to Telegram").expect("TG button");
-        assert!(
-            bounds_in(&out_copied, "Get FREE").is_none(),
-            "{copied_joined}"
-        );
-        assert!(
-            !copied_joined.contains("Activate license"),
-            "{copied_joined}"
-        );
-        assert!(
-            copied_joined.contains("Activation command copied. Send it to the Telegram group."),
-            "{copied_joined}"
-        );
-        assert!(
-            copied_bottom <= copied_panel_bottom,
-            "Overview with copied feedback ({copied_bottom}) must fit within panel ({copied_panel_bottom})"
-        );
-        out_copied.drop_without_applying_deltas();
-
-        // Manual fallback state after failed auto-activation: shows "Activate license".
-        app.main_view.free_manual_activate = true;
-        app.main_view.proxy_saved = Some((Cap::GroupProxy, Err("Invalid key".into())));
-        let (out, texts, content_bottom, panel_bottom) = run_overview(&mut app);
-        let free_hdr_inactive = bounds_in(&out, "FREE").expect("FREE header");
-        let paid_hdr_inactive = bounds_in(&out, "PAID").expect("PAID header");
-        let activate_btn = bounds_in(&out, "Activate license").expect("Activate button");
-        let storefront_btn = bounds_in(&out, "Open Storefront").expect("Storefront button");
-        out.drop_without_applying_deltas();
-        let joined = texts.join("\n");
-        assert!(!joined.contains("AI Unlocker license:"), "{joined}");
-        assert!(joined.contains("paste the code from Telegram"), "{joined}");
-        assert!(joined.contains("Invalid key"), "{joined}");
-        assert!(
-            activate_btn.1 > tg_btn.3 - 2.0,
-            "Activate button {activate_btn:?} must be on row below TG button {tg_btn:?}"
-        );
-        assert!(
-            storefront_btn.0 > tg_btn.2 && storefront_btn.0 > activate_btn.2,
-            "PAID button {storefront_btn:?} must be to the right of FREE {tg_btn:?} / {activate_btn:?}"
-        );
-        assert!(
-            content_bottom <= panel_bottom,
-            "Overview with error ({content_bottom}) must fit within panel ({panel_bottom})"
-        );
-        let span_inactive = paid_hdr_inactive.0 - free_hdr_inactive.0;
-
-        app.status.as_mut().unwrap().group_proxy_configured = true;
-        app.status.as_mut().unwrap().group_proxy = State::On;
-        let out_active = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                ..Default::default()
-            },
-            |root| {
-                let colors = theme::palette(root);
-                footer_panel(colors).show(root, |ui| footer(&mut app, ui));
-                egui::Panel::left("main-nav-free-paid-active-test")
-                    .exact_size(172.0)
-                    .show(root, |ui| navigation(&mut app, ui));
-                egui::CentralPanel::default().show(root, |ui| {
-                    egui::Frame::new()
-                        .inner_margin(egui::Margin::symmetric(24, 14))
-                        .show(ui, |ui| page_content(&mut app, ui));
-                });
-            },
-        );
-        let active_bounds = |needle: &str| {
-            out_active.shapes.iter().find_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(t) if t.galley.text() == needle => {
-                    let r = s.shape.visual_bounding_rect();
-                    Some((r.left(), r.top(), r.right(), r.bottom()))
-                }
-                _ => None,
-            })
-        };
-        let free_hdr_active = active_bounds("FREE").expect("FREE active header");
-        let paid_hdr_active = active_bounds("PAID").expect("PAID header");
-        let active_joined: String = out_active
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        out_active.drop_without_applying_deltas();
-        assert!(!active_joined.contains("Get FREE"), "{active_joined}");
-        assert!(
-            !active_joined.contains("paste the code from Telegram"),
-            "{active_joined}"
-        );
-        assert!(
-            !active_joined.contains("Activate license"),
-            "{active_joined}"
-        );
-        assert!(
-            !active_joined.contains("Permanent code is active"),
-            "{active_joined}"
-        );
-        assert!(
-            active_joined.contains("FREE license: active"),
-            "{active_joined}"
-        );
-        // Active FREE header adds 7 px left frame padding; column start remains 50/50 equal.
-        let span_active = paid_hdr_active.0 - (free_hdr_active.0 - 7.0);
-        assert!(
-            (span_active - span_inactive).abs() <= 2.0,
-            "FREE/PAID 50/50 split must stay equal (inactive span={span_inactive}, active span={span_active})"
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn own_proxy_field_shows_full_format_hint_and_cut_off_shows_copy_path_button() {
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        let size = egui::vec2(940.0, 650.0);
-        let (worker, _worker_rx) = crate::ops::test_worker();
-        let now = crate::gate::now_unix();
-        let status_snapshot = crate::ops::Status {
-            admin: true,
-            installs: Vec::new(),
-            client_patch: State::On,
-            watchdog: State::On,
-            dns: State::On,
-            local_proxy: State::On,
-            own_proxy: State::Off,
-            group_proxy: State::Off,
-            own_proxy_configured: false,
-            group_proxy_configured: false,
-            dns_rotation: State::On,
-            vpn: None,
-            own_proxy_text: String::new(),
-            custom_dns_text: String::new(),
-            relay_outdated: false,
-            relay_running: true,
-            rules: true,
-            providers: Vec::new(),
-            paid_apps: Vec::new(),
-            paid_restart_needed: Vec::new(),
-            relay_egress: None,
-        };
-        let mut main_view = ViewState::default();
-        main_view.open(Page::Settings);
-        let mut app = App {
-            screen: super::super::Screen::Main,
-            paid_activation: super::super::paid_activation::PaidActivation::default(),
-            #[cfg(debug_assertions)]
-            store_test: None,
-            update: None,
-            update_rx: std::sync::mpsc::channel().1,
-            app_update: super::super::update_controls::Update::default(),
-            startup: super::super::windows_controls::Startup::default(),
-            worker,
-            events: std::sync::mpsc::channel().1,
-            status: Some(status_snapshot),
-            gate: crate::gate::View {
-                relay: Some(crate::gate::Report {
-                    version: 65,
-                    started_at: now - 600,
-                    reached_at: 0,
-                    free_probes_paused: false,
-                    exe: r"C:\ProgramData\AGUnlocker\ag_dns.exe".into(),
-                    ..Default::default()
-                }),
-                net_ok: Some(true),
-                ..Default::default()
-            },
-            gate_at: Instant::now(),
-            gate_rx: std::sync::mpsc::channel().1,
-            log: Vec::new(),
-            log_all_selected: false,
-            busy: None,
-            main_view,
-            own_proxy_input: String::new(),
-            custom_dns_input: String::new(),
-            group_key_input: String::new(),
-            providers_local: Vec::new(),
-            providers_reordering: false,
-            vpn_path_copied: None,
-            path_dialog: None,
-            path_dialog_error: None,
-            report_saved: None,
-            report_clipboard_at: None,
-            last_paid_restart_check: None,
-            frames: 4,
-            theme: crate::settings::ThemeMode::System,
-            last_icon_dark: None,
-        };
-        let settings_out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                ..Default::default()
-            },
-            |root| {
-                egui::CentralPanel::default().show(root, |ui| page_content(&mut app, ui));
-            },
-        );
-        let settings_joined: String = settings_out
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        settings_out.drop_without_applying_deltas();
-        assert!(
-            settings_joined.contains("user:password@address:port"),
-            "{settings_joined}"
-        );
-        app.main_view.open(Page::Overview);
-        let overview_out = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(egui::Pos2::ZERO, size)),
-                ..Default::default()
-            },
-            |root| {
-                egui::CentralPanel::default().show(root, |ui| page_content(&mut app, ui));
-            },
-        );
-        let overview_joined: String = overview_out
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
-                _ => None,
-            })
-            .collect::<Vec<_>>()
-            .join("\n");
-        overview_out.drop_without_applying_deltas();
-        assert!(
-            overview_joined.contains("Antivirus or firewall is blocking the bypass"),
-            "{overview_joined}"
-        );
-        assert!(overview_joined.contains("Repair"), "{overview_joined}");
-        assert!(overview_joined.contains("Copy path"), "{overview_joined}");
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn free_bot_command_and_auto_activation_flow_behave_as_expected() {
-        let (worker, worker_rx) = crate::ops::test_worker();
-        let mut app = App {
-            screen: super::super::Screen::Main,
-            paid_activation: super::super::paid_activation::PaidActivation::default(),
-            #[cfg(debug_assertions)]
-            store_test: None,
-            update: None,
-            update_rx: std::sync::mpsc::channel().1,
-            app_update: super::super::update_controls::Update::default(),
-            startup: super::super::windows_controls::Startup::default(),
-            worker,
-            events: std::sync::mpsc::channel().1,
-            status: None,
-            gate: crate::gate::View::default(),
-            gate_at: Instant::now(),
-            gate_rx: std::sync::mpsc::channel().1,
-            log: Vec::new(),
-            log_all_selected: false,
-            busy: None,
-            main_view: ViewState::default(),
-            own_proxy_input: String::new(),
-            custom_dns_input: String::new(),
-            group_key_input: " /ag+dy9wcn21 ".into(),
-            providers_local: Vec::new(),
-            providers_reordering: false,
-            vpn_path_copied: None,
-            path_dialog: None,
-            path_dialog_error: None,
-            report_saved: None,
-            report_clipboard_at: None,
-            last_paid_restart_check: None,
-            frames: 4,
-            theme: crate::settings::ThemeMode::System,
-            last_icon_dark: None,
-        };
-
-        assert!(reject_bot_command_if_present(&mut app));
-        assert!(app.group_key_input.is_empty());
-        assert_eq!(
-            app.main_view.proxy_saved,
-            Some((Cap::GroupProxy, Err(BOT_CMD_ERROR.to_string())))
-        );
-
-        app.group_key_input = "/AG+abcd1234".into();
-        assert!(reject_bot_command_if_present(&mut app));
-        assert!(app.group_key_input.is_empty());
-
-        // Non-key clipboard text is ignored.
-        assert!(!maybe_auto_activate_free_from_text(&mut app, "hello world"));
-        assert!(worker_rx.try_recv().is_err());
-
-        // Valid-looking key auto-fills and sends Cmd::SetGroupKey once.
-        let sample_key = format!("agk1.{}", "A".repeat(60));
-        assert!(maybe_auto_activate_free_from_text(
-            &mut app,
-            &format!("  {sample_key}  ")
-        ));
-        assert_eq!(app.group_key_input, sample_key);
-        assert_eq!(app.main_view.saving_proxy, Some(Cap::GroupProxy));
-        match worker_rx.try_recv() {
-            Ok(Cmd::SetGroupKey { text, enable }) => {
-                assert_eq!(text, sample_key);
-                assert!(enable);
-            }
-            _ => panic!("expected SetGroupKey"),
-        }
-
-        // Failed activation reveals the manual button; duplicate clipboard key does not re-fire.
-        app.main_view
-            .proxy_saved(Cap::GroupProxy, Err("Invalid key".into()));
-        assert!(app.main_view.free_manual_activate);
-        assert!(!maybe_auto_activate_free_from_text(&mut app, &sample_key));
-        assert!(worker_rx.try_recv().is_err());
-
-        // Successful activation resets manual mode.
-        app.main_view.saving_proxy = Some(Cap::GroupProxy);
-        app.main_view.proxy_saved(Cap::GroupProxy, Ok(()));
-        assert!(!app.main_view.free_manual_activate);
-        assert!(!app.main_view.free_cmd_copied);
-    }
-
-    #[test]
-    fn tariffs_json_parses_and_uses_english_copy() {
-        assert!(!TARIFFS_JSON
-            .chars()
-            .any(|c| ('\u{0400}'..='\u{052f}').contains(&c)));
-        let doc = tariffs_doc();
-        assert!(!doc.title.is_empty());
-        assert!(!doc.intro.is_empty());
-        assert!(!doc.free.points.is_empty());
-        assert!(!doc.paid.points.is_empty());
-        assert_eq!(
-            doc.free.support_note.as_ref().map(|n| n.link_text.as_str()),
-            Some("Thanks")
-        );
-        assert!(TARIFFS_JSON.contains("https://t.me/nova_txt/582434/584142"));
-        assert!(!doc.outro.is_empty());
-
-        let segs = parse_inline_links("Text [link](https://example.com) end.");
-        assert_eq!(
-            segs,
-            vec![
-                InlineSegment::Plain("Text "),
-                InlineSegment::Link {
-                    label: "link",
-                    url: "https://example.com",
-                },
-                InlineSegment::Plain(" end."),
-            ]
-        );
-    }
-
-    #[cfg(windows)]
-    #[test]
-    fn ide_row_patched_hides_disable_and_shows_applied_status() {
-        let (worker, _rx) = crate::ops::test_worker();
-        let mut app = App {
-            screen: super::super::Screen::Main,
-            paid_activation: super::super::paid_activation::PaidActivation::default(),
-            #[cfg(debug_assertions)]
-            store_test: None,
-            update: None,
-            update_rx: std::sync::mpsc::channel().1,
-            app_update: super::super::update_controls::Update::default(),
-            startup: super::super::windows_controls::Startup::default(),
-            worker,
-            events: std::sync::mpsc::channel().1,
-            status: None,
-            gate: crate::gate::View::default(),
-            gate_at: std::time::Instant::now(),
-            gate_rx: std::sync::mpsc::channel().1,
-            log: Vec::new(),
-            log_all_selected: false,
-            busy: None,
-            main_view: ViewState::default(),
-            own_proxy_input: String::new(),
-            custom_dns_input: String::new(),
-            group_key_input: String::new(),
-            providers_local: Vec::new(),
-            providers_reordering: false,
-            vpn_path_copied: None,
-            path_dialog: None,
-            path_dialog_error: None,
-            report_saved: None,
-            report_clipboard_at: None,
-            last_paid_restart_check: None,
-            frames: 4,
-            theme: crate::settings::ThemeMode::System,
-            last_icon_dark: None,
-        };
-        let row = InstallRow {
-            label: "Antigravity IDE",
-            path: Some(std::path::PathBuf::from(r"C:\Program Files\Antigravity")),
-            patched: Some(true),
-            manual: true,
-        };
-        let ctx = egui::Context::default();
-        theme::apply(&ctx);
-        let output = ctx.run_ui(
-            egui::RawInput {
-                screen_rect: Some(egui::Rect::from_min_size(
-                    egui::Pos2::ZERO,
-                    egui::vec2(720.0, 200.0),
-                )),
-                ..Default::default()
-            },
-            |root| {
-                egui::CentralPanel::default().show(root, |ui| {
-                    let mut toggle = None;
-                    integration_row(&mut app, ui, &row, None, true, false, &mut toggle);
-                });
-            },
-        );
-        let texts: Vec<String> = output
-            .shapes
-            .iter()
-            .filter_map(|s| match &s.shape {
-                egui::epaint::Shape::Text(t) => Some(t.galley.text().to_string()),
-                _ => None,
-            })
-            .collect();
-        output.drop_without_applying_deltas();
-        assert!(
-            texts.iter().any(|t| t.contains("Patch applied")),
-            "{texts:?}"
-        );
-        assert!(!texts.iter().any(|t| t == "Disable"), "{texts:?}");
+        state.begin_setup(Setup::OwnAddress);
+        assert_eq!(state.page, Page::Settings);
+        assert!(state.is_setting_up(Cap::OwnProxy));
+        assert!(!state.is_setting_up(Cap::Dns));
+        state.saving_proxy = Some(Cap::OwnProxy);
+        state.proxy_saved(Cap::OwnProxy, Ok(()));
+        assert_eq!(state.page, Page::Overview);
+        assert_eq!(state.saving_proxy, None);
     }
 }

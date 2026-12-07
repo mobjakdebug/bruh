@@ -7,6 +7,3 @@ linux/README.md text eol=lf
 
 # Embedded scripts are compiled into Rust strings. Keep their source bytes stable
 # across Windows checkouts; tests create CRLF variants explicitly where needed.
-src/paid_ide_bootstrap.js text eol=lf
-src/paid_gemini_bootstrap.js text eol=lf
-src/paid_codex.ps1 text eol=lf

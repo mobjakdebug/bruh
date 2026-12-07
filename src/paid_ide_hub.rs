@@ -1,16 +1,15 @@
-//! Antigravity IDE's local HTTP connection to its agy backend.
+//! Cleanup-only rollback for the Antigravity IDE backend setting changed by
+//! the retired PAID route. No code in this module configures the setting.
 
 use std::fs;
 use std::io;
-use std::net::{SocketAddr, TcpStream};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
 
 use jsonc_parser::cst::{CstObject, CstRootNode};
 use jsonc_parser::{json, ParseOptions};
 
 const SETTING: &str = "antigravity.serverPort";
-const DEFAULT_PORT: u16 = 42130;
+const RETIRED_PORT: u16 = 42130;
 
 #[derive(Clone, Debug, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
 enum Setting {
@@ -37,17 +36,6 @@ impl Setting {
             Ok(serde_json::Value::String(text)) => Ok(Self::Text(text)),
             Ok(serde_json::Value::Null) => Ok(Self::Null),
             _ => Err("Antigravity IDE: invalid serverPort value".into()),
-        }
-    }
-
-    fn port(&self) -> Result<u16, String> {
-        match self {
-            Self::Number(value) => Ok(*value),
-            Self::Text(value) if !value.trim().is_empty() => value
-                .trim()
-                .parse()
-                .map_err(|_| "Antigravity IDE: serverPort must be between 0 and 65535".into()),
-            _ => Ok(0),
         }
     }
 
@@ -111,7 +99,7 @@ fn backup_path() -> PathBuf {
     crate::dns_forwarder::log_dir().join("paid-ide-hub-setting.json")
 }
 
-pub(super) fn settings_path() -> Result<PathBuf, String> {
+fn settings_path() -> Result<PathBuf, String> {
     let root =
         std::env::var_os("APPDATA").ok_or("Antigravity IDE settings directory was not found")?;
     Ok(PathBuf::from(root).join("Antigravity IDE/User/settings.json"))
@@ -127,82 +115,17 @@ fn backup() -> Result<Option<Setting>, String> {
     }
 }
 
-pub(super) struct Hub {
-    pub port: u16,
-    pub configured: bool,
-    pub listeners: Vec<PathBuf>,
-    settings: PathBuf,
-}
-
-impl Hub {
-    pub fn find(settings: PathBuf, listeners: Vec<PathBuf>) -> Result<Self, String> {
-        let text = read(&settings)?;
-        let (_, object) = parse(&text)?;
-        let configured = Setting::read(&object)?.port()?;
-        let port = if configured == 0 {
-            DEFAULT_PORT
-        } else {
-            configured
-        };
-        Ok(Self {
-            port,
-            configured: configured != 0,
-            listeners,
-            settings,
-        })
-    }
-
-    pub fn verify(&self, proxy_port: u16) -> Result<(), String> {
-        if self.port == proxy_port {
-            return Err("Antigravity IDE backend port matches the PAID proxy port".into());
-        }
-        let address = SocketAddr::from(([127, 0, 0, 1], self.port));
-        if let Some(image) = crate::portcheck::listener_path(address) {
-            if self
-                .listeners
-                .iter()
-                .any(|path| path.as_os_str().eq_ignore_ascii_case(image.as_os_str()))
-            {
-                return Ok(());
-            }
-        } else if TcpStream::connect_timeout(&address, Duration::from_millis(200)).is_err() {
-            return Ok(());
-        }
-        Err(format!(
-            "Local Antigravity IDE backend port {} is in use by another program",
-            self.port
-        ))
-    }
-
-    pub fn configure(&self) -> Result<(), String> {
-        let original = read(&self.settings)?;
-        let (root, object) = parse(&original)?;
-        let value = Setting::read(&object)?;
-        match value.port()? {
-            port if port == self.port => return Ok(()),
-            0 if self.port == DEFAULT_PORT => {}
-            _ => return Err("Antigravity IDE backend port changed. Restart AI Unlocker.".into()),
-        }
-
-        if backup()?.is_none() {
-            let encoded = serde_json::to_string(&value).map_err(|error| error.to_string())?;
-            crate::patch_ide::write_atomic(&backup_path(), &encoded)
-                .map_err(|error| format!("IDE backend port backup: {error}"))?;
-        }
-        Setting::Number(self.port).write(&object);
-        write(&self.settings, &original, &root)
-    }
-}
-
+/// Restores only when the setting still has the exact value written by the
+/// retired feature. If the user changed it since, their value wins.
 pub(super) fn restore() -> Result<(), String> {
-    let Some(backup) = backup()? else {
+    let Some(saved) = backup()? else {
         return Ok(());
     };
     let file = settings_path()?;
     let original = read(&file)?;
     let (root, object) = parse(&original)?;
-    if Setting::read(&object)? == Setting::Number(DEFAULT_PORT) {
-        backup.write(&object);
+    if Setting::read(&object)? == Setting::Number(RETIRED_PORT) {
+        saved.write(&object);
         write(&file, &original, &root)?;
     }
     fs::remove_file(backup_path()).map_err(|error| error.to_string())
@@ -213,26 +136,20 @@ mod tests {
     use super::*;
 
     #[test]
-    fn pinning_and_restoring_the_hub_preserves_jsonc_and_other_keys() {
-        let source = "{\n  // User comment\n  \"editor.fontSize\": 14,\n  \"antigravity.serverPort\": 0,\n}\n";
+    fn retired_backend_setting_restores_only_its_own_value() {
+        let source = "{\n  // User comment\n  \"editor.fontSize\": 14,\n  \"antigravity.serverPort\": 42130,\n}\n";
         let (root, object) = parse(source).unwrap();
-        let original = Setting::read(&object).unwrap();
-        Setting::Number(DEFAULT_PORT).write(&object);
-        assert_eq!(
-            Setting::read(&object).unwrap().port().unwrap(),
-            DEFAULT_PORT
-        );
-        assert_eq!(
-            root.to_string(),
-            source.replace(": 0,", &format!(": {DEFAULT_PORT},"))
-        );
-        original.write(&object);
-        assert_eq!(root.to_string(), source);
+        let saved = Setting::Number(0);
+        if Setting::read(&object).unwrap() == Setting::Number(RETIRED_PORT) {
+            saved.write(&object);
+        }
+        assert_eq!(root.to_string(), source.replace(": 42130,", ": 0,"));
 
-        let (root, object) = parse("{}").unwrap();
-        Setting::Number(DEFAULT_PORT).write(&object);
-        Setting::Missing.write(&object);
-        assert!(Setting::read(&object).unwrap() == Setting::Missing);
-        assert!(parse(&root.to_string()).is_ok());
+        let user_value = source.replace(": 42130,", ": 45454,");
+        let (root, object) = parse(&user_value).unwrap();
+        if Setting::read(&object).unwrap() == Setting::Number(RETIRED_PORT) {
+            saved.write(&object);
+        }
+        assert_eq!(root.to_string(), user_value);
     }
 }

@@ -68,8 +68,6 @@ pub struct Report {
     /// The last model answer the relay saw in a client log, and the route it
     /// credited with it.
     pub last_ok: Option<Proof>,
-    /// The newest PAID gateway refusal or post-CONNECT tunnel drop, without secrets.
-    pub last_paid_error: Option<PaidFailure>,
     /// Whether gate hosts are answered with the loopback listener's addresses
     /// (`loopback`), i.e. whether every gate connection on the machine is ours
     /// to route, env variable or not.
@@ -94,9 +92,6 @@ pub struct Report {
     /// When this relay process started. With `reached_at` it tells a relay that
     /// is cut off from one that has only just started (`cut_off`).
     pub started_at: u64,
-    /// True when PAID mode is active and no IDE uses FREE, so the relay pauses
-    /// background FREE probes intentionally (must not trigger `cut_off`).
-    pub free_probes_paused: bool,
     /// The relay's own exe - the file an antivirus exception has to name.
     pub exe: String,
 }
@@ -135,19 +130,6 @@ pub struct Proof {
     pub route: String,
 }
 
-/// Safe diagnostic summary of a PAID gateway refusal or post-CONNECT drop.
-#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(default)]
-pub struct PaidFailure {
-    pub at: u64,
-    pub conn_id: String,
-    pub host: String,
-    pub stage: String,
-    pub status: u16,
-    pub reason: String,
-    pub summary: String,
-}
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Episode {
@@ -183,7 +165,7 @@ impl Report {
     /// later publishes `reached_at`: an older one, or the Linux proxy (which
     /// writes this file only to record a blocker), is never called cut off.
     pub fn cut_off(&self) -> bool {
-        if self.started_at == 0 || self.version < 32 || self.free_probes_paused {
+        if self.started_at == 0 || self.version < 32 {
             return false;
         }
         let now = now_unix();
@@ -215,7 +197,6 @@ impl Report {
             && self.stood_down == other.stood_down
             && self.last_400 == other.last_400
             && self.last_ok == other.last_ok
-            && self.last_paid_error == other.last_paid_error
             && self.loopback == other.loopback
             && self.tunnel == other.tunnel
             && self.vpn_exit == other.vpn_exit
@@ -223,7 +204,6 @@ impl Report {
             && self.blockers == other.blockers
             && self.reached_at == other.reached_at
             && self.started_at == other.started_at
-            && self.free_probes_paused == other.free_probes_paused
             && self.exe == other.exe
     }
 }
@@ -308,7 +288,6 @@ pub struct Now<'a> {
     pub tunnel: bool,
     pub vpn_exit: &'a str,
     pub routes: Vec<crate::routes::Row>,
-    pub free_probes_paused: bool,
 }
 
 /// Called once per warm pass with what the relay is doing now.
@@ -327,7 +306,6 @@ pub fn publish(now: Now<'_>) {
             r.vpn_traffic = crate::netif::sources_use_vpn(&crate::routes::open_upstream_sources());
         }
         r.routes = now.routes;
-        r.free_probes_paused = now.free_probes_paused;
         r.version = crate::dns_forwarder::RELAY_VERSION;
         r.reached_at = crate::net::last_reached();
         if r.exe.is_empty() {
@@ -409,13 +387,6 @@ pub fn record_answer(route: Option<&str>) {
     });
 }
 
-/// Records the newest safe PAID gateway refusal or post-CONNECT tunnel drop.
-pub fn record_paid_error(failure: PaidFailure) {
-    update(|r| {
-        r.last_paid_error = Some(failure);
-    });
-}
-
 // ---------------------------------------------------------------------------
 // The window's side
 // ---------------------------------------------------------------------------
@@ -481,27 +452,16 @@ const FORWARDER_INITIAL_LINES: usize = 25;
 
 // The relay log survives upgrades. Recognize markers written by older builds
 // so their recent entries remain visible in the English-language Log tab.
-const LEGACY_REPEAT_MARKER: &str =
-    "↑ \u{0442}\u{043e} \u{0436}\u{0435} \u{0441}\u{0430}\u{043c}\u{043e}\u{0435}";
-const LEGACY_ERROR_MARKERS: &[&str] = &[
-    "PAID \u{043e}\u{0442}\u{043a}\u{0430}\u{0437}",
-    "PAID \u{043e}\u{0431}\u{0440}\u{044b}\u{0432}",
-    "\u{0421}\u{0435}\u{0440}\u{0432}\u{0435}\u{0440} PAID \u{043e}\u{0442}\u{043a}\u{043b}\u{043e}\u{043d}\u{0438}\u{043b}",
-    "\u{041d}\u{0435}\u{0442} \u{0441}\u{0432}\u{044f}\u{0437}\u{0438} \u{0441} \u{0441}\u{0435}\u{0440}\u{0432}\u{0435}\u{0440}\u{043e}\u{043c} PAID",
-    "\u{043e}\u{0431}\u{0440}\u{044b}\u{0432} \u{0441}\u{043e}\u{0435}\u{0434}\u{0438}\u{043d}\u{0435}\u{043d}\u{0438}\u{044f} \u{043f}\u{0440}\u{0438} \u{043e}\u{0442}\u{0432}\u{0435}\u{0442}\u{0435} \u{043c}\u{043e}\u{0434}\u{0435}\u{043b}\u{0438}",
-];
+const LEGACY_REPEAT_MARKER: &str = "↑ то же самое";
+const LEGACY_ERROR_MARKERS: &[&str] = &["обрыв соединения при ответе модели"];
 const LEGACY_WARNING_MARKERS: &[&str] = &[
-    "\u{043e}\u{0442}\u{043b}\u{043e}\u{0436}\u{0435}\u{043d} \u{043d}\u{0430}",
-    "\u{0441}\u{0432}\u{043e}\u{0439} \u{043f}\u{0440}\u{043e}\u{043a}\u{0441}\u{0438}:",
-    "\u{0447}\u{0435}\u{0440}\u{0435}\u{0437} VPN \u{043d}\u{0435} \u{043e}\u{0442}\u{0432}\u{0435}\u{0447}\u{0430}\u{0435}\u{0442}",
-    "\u{041f}\u{0440}\u{043e}\u{0432}\u{0435}\u{0440}\u{043a}\u{0430} \u{0441}\u{0440}\u{043e}\u{043a}\u{0430} \u{043b}\u{0438}\u{0446}\u{0435}\u{043d}\u{0437}\u{0438}\u{0438} PAID",
-    "\u{043c}\u{0438}\u{043c}\u{043e} \u{043e}\u{0431}\u{0445}\u{043e}\u{0434}\u{0430}",
+    "отложен на",
+    "свой прокси:",
+    "через VPN не отвечает",
+    "мимо обхода",
 ];
-const LEGACY_OK_MARKER: &str = "\u{043c}\u{043e}\u{0434}\u{0435}\u{043b}\u{044c} \u{043e}\u{0442}\u{0432}\u{0435}\u{0442}\u{0438}\u{043b}\u{0430}";
-const LEGACY_INFO_MARKER: &str = concat!(
-    "\u{043c}\u{0430}\u{0440}\u{0448}\u{0440}\u{0443}\u{0442} ",
-    "\u{0433}\u{0435}\u{0439}\u{0442}-\u{0445}\u{043e}\u{0441}\u{0442}\u{043e}\u{0432}:",
-);
+const LEGACY_OK_MARKER: &str = "модель ответила";
+const LEGACY_INFO_MARKER: &str = "маршрут гейт-хостов:";
 
 /// Classifies one `forwarder.log` line for the “Log” tab without leaking secrets.
 pub fn classify_forwarder_line(raw: &str) -> Option<(crate::ops::Level, String)> {
@@ -513,6 +473,9 @@ pub fn classify_forwarder_line(raw: &str) -> Option<(crate::ops::Level, String)>
         return None;
     }
     let lower = trimmed.to_ascii_lowercase();
+    if lower.contains("paid") || lower.contains("storefront") || lower.contains("gateway") {
+        return None;
+    }
     if [
         "proxy-authorization",
         "x-aiu-gateway-key",
@@ -525,11 +488,7 @@ pub fn classify_forwarder_line(raw: &str) -> Option<(crate::ops::Level, String)>
     {
         return None;
     }
-    let level = if trimmed.contains("PAID refusal")
-        || trimmed.contains("PAID disconnect")
-        || trimmed.contains("PAID server rejected")
-        || trimmed.contains("Could not connect to the PAID server")
-        || trimmed.contains("Connection dropped during model response")
+    let level = if trimmed.contains("Connection dropped during model response")
         || trimmed.contains("not started:")
         || LEGACY_ERROR_MARKERS
             .iter()
@@ -544,7 +503,6 @@ pub fn classify_forwarder_line(raw: &str) -> Option<(crate::ops::Level, String)>
         || trimmed.contains("error 400 occurs there")
         || trimmed.contains("custom proxy is not responding")
         || trimmed.contains("custom proxy exits in")
-        || trimmed.contains("Could not check the PAID license expiration")
         || trimmed.contains("PASSTHROUGH")
         || trimmed.contains("outside the bypass")
         || LEGACY_WARNING_MARKERS
@@ -555,7 +513,6 @@ pub fn classify_forwarder_line(raw: &str) -> Option<(crate::ops::Level, String)>
     } else if trimmed.contains("Model responded") || trimmed.contains(LEGACY_OK_MARKER) {
         crate::ops::Level::Ok
     } else if trimmed.contains("gate-host route:")
-        || trimmed.contains("PAID -> ")
         || trimmed.contains("VPN exits in")
         || trimmed.contains("custom proxy now exits in")
         || trimmed.contains(LEGACY_INFO_MARKER)
@@ -793,9 +750,7 @@ fn watch(tx: Sender<Signal>, wake: Box<dyn Fn() + Send>) {
             net_ok: None,
         };
         let mut view = view;
-        if view.relay.as_ref().is_some_and(Report::cut_off)
-            && !crate::dns_forwarder::free_checks_paused()
-        {
+        if view.relay.as_ref().is_some_and(Report::cut_off) {
             // A minute of it first: a machine back from sleep reads as cut off
             // until the relay's first answer lands a few seconds later, and a
             // card about the antivirus for that would be a false alarm.
@@ -1107,7 +1062,6 @@ mod tests {
         }
         .cut_off());
         assert!(!Report {
-            free_probes_paused: true,
             ..r
         }
         .cut_off());
@@ -1116,29 +1070,22 @@ mod tests {
     #[test]
     fn forwarder_line_classification_and_delta_reader_skip_secrets() {
         assert_eq!(
-            classify_forwarder_line(
-                "22:50:57 proxy        PAID refusal [conn=abc123] host=daily-cloudcode-pa.googleapis.com:443 via=eu1-aiu.nova-app.eu:443 stage=pre_connect_status status=503 reason=store_timeout — Storefront license check failed (503)",
-            )
-            .map(|(l, _)| l),
-            Some(crate::ops::Level::Err)
-        );
-        assert_eq!(
-            classify_forwarder_line("22:50:58 proxy        PAID disconnect after CONNECT [conn=abc123] host=daily-cloudcode-pa.googleapis.com:443 stage=tunnel reason=upstream_eof").map(|(l, _)| l),
-            Some(crate::ops::Level::Err)
-        );
-        assert_eq!(
-            classify_forwarder_line(
-                "23:07:31 proxy        Model responded (x1) — route “PAID server”"
-            )
-            .map(|(l, _)| l),
+            classify_forwarder_line("23:07:31 proxy        Model responded (x1) — route “custom proxy”")
+                .map(|(level, _)| level),
             Some(crate::ops::Level::Ok)
         );
+        for retired in [
+            "22:50:57 proxy        PAID refusal — Storefront license check failed (503)",
+            "22:50:58 proxy        PAID disconnect after CONNECT [conn=abc123]",
+            "22:50:59 proxy        Could not connect to the gateway",
+        ] {
+            assert!(classify_forwarder_line(retired).is_none(), "{retired}");
+        }
         for warning in [
             "00:00:01 proxy        custom proxy is not responding: timeout",
             "00:00:01 proxy        custom proxy exits in RU — this is a blocked region",
             "00:00:01 proxy        VPN exit does not bypass the gate — address substitution forced on",
             "00:00:01 proxy        VPN exits in RU — error 400 occurs there, so this route is not used",
-            "00:00:01 proxy        Could not check the PAID license expiration: timeout",
         ] {
             assert_eq!(
                 classify_forwarder_line(warning).map(|(level, _)| level),
@@ -1152,15 +1099,6 @@ mod tests {
             )
             .map(|(level, _)| level),
             Some(crate::ops::Level::Info)
-        );
-        let legacy_refusal = concat!(
-            "22:50:57 proxy        PAID ",
-            "\u{043e}\u{0442}\u{043a}\u{0430}\u{0437}",
-            " [conn=old]",
-        );
-        assert_eq!(
-            classify_forwarder_line(legacy_refusal).map(|(l, _)| l),
-            Some(crate::ops::Level::Err)
         );
         let legacy_repeat = concat!(
             "22:50:01 proxy        ↑ ",
@@ -1182,7 +1120,7 @@ mod tests {
         let log_file = dir.join("forwarder.log");
         std::fs::write(
             &log_file,
-            "00:00:01 proxy        PAID -> daily-cloudcode-pa.googleapis.com:443 [conn=c1] via=eu1:443\n",
+            "00:00:01 proxy        gate-host route: daily-cloudcode-pa.googleapis.com:443 via=direct\n",
         )
         .unwrap();
         let mut offset = None;
@@ -1196,7 +1134,7 @@ mod tests {
             .open(&log_file)
             .unwrap();
         use std::io::Write;
-        writeln!(f, "00:00:02 proxy        PAID disconnect after CONNECT [conn=c1] stage=tunnel reason=upstream_eof").unwrap();
+        writeln!(f, "00:00:02 proxy        Connection dropped during model response [conn=c1]").unwrap();
         let second = read_forwarder_delta(&log_file, &mut offset);
         assert_eq!(second.len(), 1);
         assert_eq!(second[0].0, crate::ops::Level::Err);

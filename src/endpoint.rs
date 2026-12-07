@@ -1038,22 +1038,59 @@ pub fn proxy_env_is_ours() -> bool {
 }
 
 #[allow(dead_code)]
+/// Recognizes only loopback addresses the retired PAID listener could have
+/// owned. This list is deliberately separate from the current local-proxy
+/// ports so cleanup never mistakes a user's custom proxy for ours.
+pub(crate) fn retired_paid_proxy_urls() -> Vec<String> {
+    let mut ports = vec![53130, 43130, 44130, 45130, 46130, 47130, 48130];
+    let moved = crate::dns_forwarder::log_dir().join("paid_proxy_port");
+    if let Some(port) = std::fs::read_to_string(moved)
+        .ok()
+        .and_then(|text| text.trim().parse::<u16>().ok())
+        .filter(|port| *port != 0)
+    {
+        ports.push(port);
+    }
+    ports.sort_unstable();
+    ports.dedup();
+    ports
+        .into_iter()
+        .map(crate::proxy::url_at)
+        .collect()
+}
+
 pub fn proxy_env_is_paid() -> bool {
-    proxy_env_value().is_some_and(|v| {
-        crate::proxy::all_paid_urls()
+    proxy_env_value().is_some_and(|value| {
+        retired_paid_proxy_urls()
             .iter()
-            .any(|candidate| is_our_proxy_value(&v, candidate))
+            .any(|candidate| is_our_proxy_value(&value, candidate))
     })
+}
+
+/// Removes a retired PAID proxy environment value, but only when it still
+/// exactly names one of this product's former loopback listener ports.
+/// Foreign HTTPS_PROXY values are never removed.
+pub fn remove_retired_paid_proxy_env() -> Result<bool, String> {
+    if !proxy_env_is_paid() {
+        return Ok(false);
+    }
+    #[cfg(windows)]
+    {
+        set_env(PROXY_ENV_VAR, None)?;
+        Ok(true)
+    }
+    #[cfg(not(windows))]
+    {
+        // PAID routing was Windows-only; no persistent environment was written
+        // by supported non-Windows builds.
+        Ok(false)
+    }
 }
 
 #[cfg(target_os = "windows")]
 #[allow(dead_code)]
 pub fn remove_paid_proxy_env() -> Result<bool, String> {
-    if !proxy_env_is_paid() {
-        return Ok(false);
-    }
-    set_env(PROXY_ENV_VAR, None)?;
-    Ok(true)
+    remove_retired_paid_proxy_env()
 }
 
 #[cfg(test)]

@@ -47,7 +47,7 @@ Requires an Apple Silicon Mac running macOS 13 or later. Extract `AG_<version>_m
 
 ## Builds and releases
 
-GitHub Actions runs formatting checks and tests on Windows, Linux, and macOS for pushes and pull requests. Pushing a version tag such as `v2.37.0.5` (or `v2.37.0_5`) builds the Windows installer, Linux x86-64 archive, and Apple Silicon macOS archive, then publishes them as a GitHub Release. The tag's three-part base version must match `Cargo.toml`; the release workflow also needs permission to create releases.
+GitHub Actions runs formatting checks and tests on Windows, Linux, and macOS for pushes and pull requests. Pushing a version tag such as `v2.37.0.7` (or `v2.37.0_7`) builds the Windows installer, Linux x86-64 archive, and Apple Silicon macOS archive, then publishes them as a GitHub Release. The tag's three-part base version must match `Cargo.toml`; the release workflow also needs permission to create releases.
 
 ## Troubleshooting
 
@@ -64,7 +64,7 @@ Changes are narrowly scoped and can be reverted with the switches in the window.
 
 Gemini CLI is not supported because of authentication restrictions on the service side.
 
-The public source does not include the built-in exit list or the server-side portion of the **Group proxy** route (to avoid overloading third-party servers). The program still builds and works with the other routes without them.
+All routing is local, direct, or through an HTTP proxy you configure yourself. AI Unlocker does not depend on a Storefront account, subscription, hosted gateway, or bundled third-party exit.
 
 ## VirusTotal
 

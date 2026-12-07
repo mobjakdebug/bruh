@@ -1,19 +1,11 @@
-//! "Bring your own exit" - the user's own proxy in a permitted region.
+//! The user's own HTTP CONNECT proxy as an optional route.
 //!
-//! Everything else in this tool exists to make Google see a request from a
-//! region it allows: an NRPT rule, a substituted address, a relay somebody else
-//! runs. A proxy that already egresses in such a region does that directly, and
-//! it was proven end to end rather than assumed - through a Dutch CONNECT proxy
-//! the language server got a correct answer out of the model while our own relay
-//! log stayed empty and not one DNS rule was involved (kb/dns.md).
-//!
-//! So if a user has one, it is the best route available and it is theirs, not a
-//! third party we chose for them. It is asked for once, in menu 1, and may be
-//! skipped with Enter.
+//! A proxy supplied by the user remains an optional local route. It is tried
+//! ahead of DNS-substitution routes and can be disabled at any time in Settings.
 //!
 //! HTTP CONNECT only. That is what proxy clients in this space overwhelmingly
-//! speak, it is the one protocol the rest of this file already implements for
-//! the relay, and guessing wrong about SOCKS would fail in a way a user cannot
+//! speak, it is the one protocol the local proxy already implements, and
+//! guessing wrong about SOCKS would fail in a way a user cannot
 //! read. The prompt says so plainly.
 
 use std::fs;
@@ -60,18 +52,12 @@ const PROBE_HOST: &str = "daily-cloudcode-pa.googleapis.com";
 /// exit*, and no amount of waiting moves it, only a new address does. So that
 /// verdict is pinned to the address and released the moment it changes.
 ///
-/// One of these per route, not one shared: the user's own proxy and each built-in
-/// exit fail independently, and a single pair of statics would have one dead exit
-/// bench every other route along with it.
 pub struct Route {
     pub health: Health,
     bad_exit: Mutex<Option<String>>,
-    /// How this route is named in the log - never its address. A built-in exit is
-    /// private, and a log file is the one thing users paste into public chats.
+    /// A safe label, never the user's proxy address or credentials.
     label: &'static str,
-    /// Which row of the route table a probe of this route feeds. The user's own
-    /// proxy has a row of its own; every built-in exit feeds the one `Exits` row,
-    /// because the proxy treats the pool as a single route.
+    /// Which route-table row this proxy feeds.
     kind: crate::routes::Kind,
 }
 
@@ -91,10 +77,7 @@ impl Route {
         self.bad_exit().is_none() && !self.health.is_benched()
     }
 
-    /// How this route is named in the log. Only the built-in exits ask - every
-    /// other route knows its own name at the call site - so a build without them
-    /// is honest about it rather than carrying a warning.
-    #[cfg_attr(not(exits), allow(dead_code))]
+    /// How this route is named in the log.
     pub fn label(&self) -> &'static str {
         self.label
     }
@@ -116,9 +99,8 @@ impl Route {
             return;
         }
         *pinned = Some(ip.to_string());
-        // The country, not the address: for the user's own proxy the exit is
-        // their server, and for a built-in exit it is usually the exit itself -
-        // neither belongs in a log that is pasted into a public chat.
+        // The country, not the address: a proxy address may carry the user's
+        // server and credentials, neither of which belongs in a public log.
         crate::dns_forwarder::log_proxy(&format!(
             "{} exits in {} — this is a blocked region; the route is disabled until the exit changes",
             self.label, loc
@@ -145,9 +127,8 @@ impl Route {
     ///
     /// `check_region` is separate because the two halves cost differently. The
     /// carry probe is one tunnel to Google; the region check is another full TLS
-    /// request, and for a built-in exit shared by every user of this tool that is
-    /// load somebody else pays for. So the caller decides how often it is worth
-    /// asking again where a route comes out.
+    /// request, so the caller decides how often it is worth asking where the
+    /// user's proxy comes out.
     pub fn probe(&self, up: &Upstream, check_region: bool) {
         // Where it comes out is checked first, and separately, because it answers
         // a different question. A proxy can be perfectly responsive and still be
@@ -191,20 +172,17 @@ impl Route {
                     "{} is not responding: {}",
                     self.label, why
                 ));
-                if self.kind != crate::routes::Kind::Exits && crate::routes::is_streaming(self.kind)
-                {
+                if crate::routes::is_streaming(self.kind) {
                     return;
                 }
-                if self.kind != crate::routes::Kind::Exits {
-                    crate::routes::probe_failed(self.kind);
-                }
+                crate::routes::probe_failed(self.kind);
                 self.health.probe_failed();
             }
         }
     }
 }
 
-/// The user's own proxy, as a route. Built-in exits carry one of these each.
+/// The user's configured proxy route.
 pub static OWN: Route = Route::new("custom proxy", crate::routes::Kind::Own);
 
 /// A user-supplied HTTP CONNECT proxy.
@@ -389,12 +367,12 @@ fn connect_within_budget(host: &str, port: u16, deadline: Instant) -> Result<Tcp
 /// Opens a tunnel to `host:port` through the given proxy.
 ///
 /// Everything that can fail happens here, before the caller has told its client
-/// anything - the same rule the relay route follows (I35). An `Err` means the
-/// caller still holds an untouched client socket and can take another route.
+/// anything (I35). An `Err` means the caller still holds an untouched client
+/// socket and can try a different local route.
 ///
-/// The error says only what went wrong, never which proxy it was: the caller
-/// knows that and names the route itself, and a built-in exit must not put its
-/// address in a log line (see `Route::label`).
+/// The error says only what went wrong, never the proxy address: the caller
+/// names the route itself, and proxy credentials must not enter the log
+/// (`Route::label`).
 ///
 /// `budget` covers the **whole** step - resolve, connect and read the answer -
 /// because that is the thing a waiting client experiences. Bounding each part
@@ -465,8 +443,7 @@ pub fn open(up: &Upstream, host: &str, port: u16, budget: Duration) -> Result<Tc
         .next()
         .unwrap_or("")
         .to_string();
-    // Not `starts_with("HTTP/1.1 200")`: a CONNECT proxy is free to answer on
-    // HTTP/1.0, and tinyproxy - which is what the built-in exits run - does.
+    // Not `starts_with("HTTP/1.1 200")`: a CONNECT proxy may answer on HTTP/1.0.
     if !status.contains(" 200") {
         // Two statuses are worth naming, because neither is an outage and neither
         // fixes itself however long the route is benched: 407 is a credential
@@ -491,8 +468,8 @@ pub fn open(up: &Upstream, host: &str, port: u16, budget: Duration) -> Result<Tc
 
 /// A full request through the proxy: TLS to Google inside the tunnel, and an
 /// answer back. What a probe has to prove is that the route *carries* something,
-/// not merely that the proxy accepts a CONNECT - the relay taught that lesson by
-/// accepting tunnels for an hour and cutting every one at the handshake.
+/// not merely that the proxy accepts a CONNECT; it must carry TLS and a request
+/// all the way through as well.
 pub fn probe(up: &Upstream) -> Result<(), String> {
     // Opened on the **live** budget, not the generous one. A probe exists to
     // predict what a request will meet, so the two must agree on what "reachable"
@@ -554,12 +531,8 @@ pub fn exit_info(up: &Upstream) -> Option<(String, String)> {
 
 /// Hosts that will report an exit back, in the order they are tried.
 ///
-/// `www.cloudflare.com` first: it is the canonical one, and it is not something a
-/// user's own proxy is likely to have an opinion about. The rest exist because a
-/// *filtering* proxy answers `403 Filtered` for it while carrying them perfectly
-/// well - which is exactly what the built-in exits are, somebody's AI-unblocking
-/// service with a whitelist. Measured through one: cloudflare.com refused, both
-/// of the others return a full trace.
+/// `www.cloudflare.com` first: it is the canonical one. The other hosts are
+/// fallbacks for proxies that filter it while allowing common service domains.
 ///
 /// Getting this wrong is not a small thing. A `None` from here leaves the previous
 /// region verdict standing, so a route whose exit had quietly moved into the
@@ -786,8 +759,8 @@ mod tests {
     }
 
     /// One route standing down must not take another with it. This is the whole
-    /// reason `Route` exists rather than a pair of statics: with a shared pin, one
-    /// dead built-in exit would have benched the user's own proxy too.
+    /// reason `Route` keeps route health separate: one failing route must not
+    /// bench the user's own proxy as well.
     #[test]
     fn routes_stand_down_independently() {
         let a = Route::new("test A", crate::routes::Kind::Own);

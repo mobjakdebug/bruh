@@ -18,19 +18,6 @@ const ICON_H: u32 = 64;
 const ICON_RGBA: &[u8] = include_bytes!("../../assets/icon_64.rgba");
 const ICON_DARK_RGBA: &[u8] = include_bytes!("../../assets/icon_64_dark.rgba");
 
-const PRODUCT_SIZE: usize = 48;
-
-pub(super) fn product_image(group: crate::paid::PaidGroup) -> egui::ColorImage {
-    use crate::paid::PaidGroup;
-    let pixels: &[u8; PRODUCT_SIZE * PRODUCT_SIZE * 4] = match group {
-        PaidGroup::Antigravity => include_bytes!("../../assets/antigravity_48.rgba"),
-        PaidGroup::Claude => include_bytes!("../../assets/claude_48.rgba"),
-        PaidGroup::Codex => include_bytes!("../../assets/chatgpt_48.rgba"),
-        PaidGroup::Gemini => include_bytes!("../../assets/gemini_48.rgba"),
-    };
-    egui::ColorImage::from_rgba_unmultiplied([PRODUCT_SIZE, PRODUCT_SIZE], pixels)
-}
-
 pub fn window_icon_for_theme(dark: bool) -> Option<egui::IconData> {
     let bytes = if dark { ICON_DARK_RGBA } else { ICON_RGBA };
     if bytes.len() != (ICON_W * ICON_H * 4) as usize {
@@ -73,17 +60,4 @@ mod tests {
         }
     }
 
-    #[test]
-    fn the_product_icons_are_visible() {
-        use crate::paid::PaidGroup;
-        for group in [
-            PaidGroup::Antigravity,
-            PaidGroup::Claude,
-            PaidGroup::Codex,
-            PaidGroup::Gemini,
-        ] {
-            let image = product_image(group);
-            assert!(image.pixels.iter().any(|pixel| pixel.a() != 0), "{group:?}");
-        }
-    }
 }

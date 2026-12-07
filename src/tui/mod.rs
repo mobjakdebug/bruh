@@ -112,7 +112,6 @@ enum Input {
     Path { text: String, error: Option<String> },
     OwnProxy { text: String },
     CustomDns { text: String },
-    GroupKey { text: String },
 }
 
 /// One selectable line of the main list.
@@ -129,10 +128,6 @@ enum Row {
     Provider(usize),
     OwnProxyText,
     CustomDnsText,
-    GroupProxyText,
-    GroupProxyOpenRoom,
-    GroupProxyCopy,
-    GroupProxyPaste,
     Report,
 }
 
@@ -271,11 +266,6 @@ impl App {
                 Event::Status(s) => self.status = Some(*s),
                 Event::Busy(what) => self.busy = what,
                 Event::ProxySaved(_, _) => {}
-                Event::PaidRestartNeeded(list) => {
-                    if let Some(status) = &mut self.status {
-                        status.paid_restart_needed = list;
-                    }
-                }
                 Event::Deactivated => self.busy = None,
             }
             any = true;
@@ -315,8 +305,7 @@ impl App {
         if let Some(
             Input::Path { text: t, .. }
             | Input::OwnProxy { text: t }
-            | Input::CustomDns { text: t }
-            | Input::GroupKey { text: t },
+            | Input::CustomDns { text: t },
         ) = &mut self.input
         {
             t.push_str(text);
@@ -328,8 +317,7 @@ impl App {
         let text = match input {
             Input::Path { text, .. }
             | Input::OwnProxy { text }
-            | Input::CustomDns { text }
-            | Input::GroupKey { text } => text,
+            | Input::CustomDns { text } => text,
         };
         match k.code {
             KeyCode::Esc => self.input = None,
@@ -368,15 +356,6 @@ impl App {
             }),
             Some(Input::CustomDns { text }) => {
                 self.worker.send(Cmd::SetCustomDns(text.trim().to_string()))
-            }
-            Some(Input::GroupKey { text }) => {
-                let key = text.trim().to_string();
-                if !key.is_empty() {
-                    self.worker.send(Cmd::SetGroupKey {
-                        text: key,
-                        enable: true,
-                    });
-                }
             }
             None => {}
         }
@@ -492,18 +471,6 @@ impl App {
                     });
                     return;
                 }
-                if cap == Cap::GroupProxy
-                    && !state.is_on()
-                    && !self
-                        .status
-                        .as_ref()
-                        .is_some_and(|s| s.group_proxy_configured)
-                {
-                    self.input = Some(Input::GroupKey {
-                        text: String::new(),
-                    });
-                    return;
-                }
                 self.worker.send(Cmd::Set(cap, !state.is_on()));
             }
             Row::Bypass => {
@@ -511,11 +478,7 @@ impl App {
                     return;
                 }
                 let on = !self.status.as_ref().is_some_and(|s| s.bypass_on());
-                let group_configured = self
-                    .status
-                    .as_ref()
-                    .is_some_and(|s| s.group_proxy_configured);
-                for cap in ops::bypass_order(on, group_configured) {
+                for cap in ops::bypass_order(on) {
                     self.worker.send(Cmd::Set(cap, on));
                 }
             }
@@ -537,35 +500,6 @@ impl App {
                         .send(Cmd::SetProvider(p.name.clone(), !p.enabled));
                 }
             }
-            Row::GroupProxyOpenRoom => {
-                crate::utils::open_url("https://t.me/nova_txt/69864");
-                self.toast("Opened in the browser: https://t.me/nova_txt/69864");
-            }
-            Row::GroupProxyCopy => {
-                let cmd = format!("/ag+{}", crate::hwid::pc_code());
-                let message = if crate::utils::set_clipboard_text(&cmd) {
-                    "Command copied — paste it into Telegram."
-                } else if copy_to_terminal(&cmd).is_ok() {
-                    "If pasting does not work, select the command in the list."
-                } else {
-                    "Could not copy — select the command in the list."
-                };
-                self.toast(message);
-            }
-            Row::GroupProxyPaste => {
-                // Over SSH (or with no display) there is no clipboard to read:
-                // the key is then typed or pasted into a field, which the
-                // terminal delivers as a bracketed paste.
-                match crate::utils::clipboard_text().filter(|t| !t.trim().is_empty()) {
-                    Some(text) => self.worker.send(Cmd::SetGroupKey { text, enable: true }),
-                    None => {
-                        self.input = Some(Input::GroupKey {
-                            text: String::new(),
-                        })
-                    }
-                }
-            }
-            Row::GroupProxyText => {}
             Row::OwnProxyText => {
                 self.input = Some(Input::OwnProxy {
                     text: crate::settings::Settings::load().own_proxy,
@@ -732,11 +666,6 @@ impl App {
             }
             rows.push(Row::CustomDnsText);
             rows.push(Row::Cap(Cap::LocalProxy));
-            rows.push(Row::Cap(Cap::GroupProxy));
-            rows.push(Row::GroupProxyText);
-            rows.push(Row::GroupProxyOpenRoom);
-            rows.push(Row::GroupProxyCopy);
-            rows.push(Row::GroupProxyPaste);
             rows.push(Row::Cap(Cap::OwnProxy));
             rows.push(Row::OwnProxyText);
         }
@@ -770,10 +699,6 @@ impl App {
             }
             Row::Advanced => "Bypass details: DNS servers, proxies, and routes.".into(),
             Row::Provider(_) => "Space — enable or disable a server; +/- — move it up or down the list.".into(),
-            Row::GroupProxyText => "Telegram command and key status.".into(),
-            Row::GroupProxyOpenRoom => "Open the Telegram group to get a key.".into(),
-            Row::GroupProxyCopy => "Copy the command to get a key.".into(),
-            Row::GroupProxyPaste => "Paste the key (from the clipboard or into the input field).".into(),
             Row::CustomDnsText => "Enter — set custom DNS: IPv4, https://… (DoH), or tls://… (DoT), separated by spaces.".into(),
             Row::OwnProxyText => {
                 "Enter — change the address: username:password@host:port (or host:port without a password).".into()
@@ -861,35 +786,6 @@ impl App {
                 let name = format!("{}. {}", i + 1, status::provider_name(&p.name));
                 switch_line("      ", &name, &state, busy, width)
             }
-            Row::GroupProxyText => {
-                let pc = crate::hwid::pc_code();
-                let key_text = if crate::settings::group_key().is_empty() {
-                    "no key"
-                } else if crate::group::key_rejected() {
-                    "the code stopped working — get a new one in the group"
-                } else {
-                    "key present"
-                };
-                ListItem::new(Line::from(vec![
-                    Span::raw("      Command: "),
-                    Span::styled(
-                        format!("/ag+{pc} - {key_text}"),
-                        Style::new().fg(Color::Gray),
-                    ),
-                ]))
-            }
-            Row::GroupProxyOpenRoom => ListItem::new(Line::from(vec![Span::styled(
-                "      > Open Telegram group",
-                Style::new().fg(Color::Cyan),
-            )])),
-            Row::GroupProxyCopy => ListItem::new(Line::from(vec![Span::styled(
-                "      > Copy command",
-                Style::new().fg(Color::Cyan),
-            )])),
-            Row::GroupProxyPaste => ListItem::new(Line::from(vec![Span::styled(
-                "      > Paste key from clipboard",
-                Style::new().fg(Color::Cyan),
-            )])),
             Row::CustomDnsText => {
                 let text = self.custom_dns_text();
                 let shown = if text.is_empty() {
@@ -1144,12 +1040,6 @@ impl App {
                 "Format: username:password@host:port, or just host:port if there is no password. \
                  For example, ivan:secret@203.0.113.9:3128. HTTP proxies only. \
                  Leave blank to remove the proxy.",
-                text,
-                None,
-            ),
-            Some(Input::GroupKey { text }) => (
-                " Group proxy key ",
-                "Clipboard is unavailable or empty. Paste the key here (Ctrl+Shift+V or right-click in the terminal), or type it.",
                 text,
                 None,
             ),

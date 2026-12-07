@@ -82,12 +82,6 @@ pub struct Answered {
     pub bypassed: bool,
 }
 
-impl Answered {
-    pub fn via_free(&self) -> bool {
-        self.route == crate::routes::Kind::Group.label()
-    }
-}
-
 /// Everything the verdict is made of. Plain values, so a test can build any
 /// state the window can be in.
 #[derive(Debug, Clone, Default)]
@@ -117,8 +111,6 @@ pub struct Facts {
     pub answer: Option<Duration>,
     /// The newest model generation connection drop, how long ago.
     pub dropped: Option<Duration>,
-    /// The newest PAID gateway refusal or post-CONNECT drop, without secrets.
-    pub paid_error: Option<(Duration, crate::gate::PaidFailure)>,
     /// The relay's answer to that refusal, when it wrote one after it.
     pub answered: Option<Answered>,
     /// The route the relay credited with the last answer.
@@ -147,12 +139,6 @@ pub struct Facts {
     pub overloaded: Option<(Duration, crate::ls_log::OverloadKind, String)>,
     /// The newest 401 in the last ten minutes: how long ago, and how many.
     pub unauthorized: Option<(Duration, usize)>,
-    /// Whether FREE license (`Cap::GroupProxy`) is active and accepted.
-    pub free_active: bool,
-    /// Whether Antigravity is currently routed via PAID.
-    pub paid_antigravity: bool,
-    /// Running PAID apps that were started without the PAID proxy env var.
-    pub paid_restart_needed: Vec<String>,
 }
 
 /// One 401 can be a token refreshed a moment late; a credential Google stopped
@@ -217,14 +203,6 @@ impl Facts {
                     bypassed: e.bypassed,
                 })
         });
-        let paid_antigravity = crate::paid::antigravity_enabled();
-        let paid_error = relay
-            .and_then(|r| r.last_paid_error.as_ref())
-            .and_then(|err| {
-                let now = crate::gate::now_unix();
-                let err_ago = Duration::from_secs(now.saturating_sub(err.at));
-                (err_ago <= crate::gate::RECENT).then(|| (err_ago, err.clone()))
-            });
         let route = answer.and_then(|ago| {
             let answer_at = crate::gate::now_unix().saturating_sub(ago.as_secs());
             let proof = relay?.last_ok.as_ref()?;
@@ -237,7 +215,7 @@ impl Facts {
             admin: s.admin || !cfg!(target_os = "windows"),
             installs_found: s.installs.iter().any(|r| r.path.is_some()),
             patch_on: s.client_patch.is_on(),
-            bypass_on: paid_antigravity || s.bypass_on(),
+            bypass_on: s.bypass_on(),
             relay_running: s.relay_running,
             relay_uses_vpn: s.relay_running
                 && (relay.is_some_and(|r| r.vpn_traffic)
@@ -251,19 +229,17 @@ impl Facts {
             relay_outdated: s.relay_outdated,
             // Rules are only owed while the DNS switch is on: a route running alone
             // (own proxy, group, exits) has none by design.
-            rules: paid_antigravity || s.rules || !s.dns.is_on() || !cfg!(target_os = "windows"),
+            rules: s.rules || !s.dns.is_on() || !cfg!(target_os = "windows"),
             relay_reporting: relay.is_some(),
             refusal,
             answer,
             dropped: gate.dropped.map(|s| aged(s.ago)),
-            paid_error,
             answered,
             route,
             proxy_blocked: blocker(relay, "proxy"),
             door_blocked: blocker(relay, "door"),
             dns_blocked: blocker(relay, "dns"),
-            cut_off: !crate::dns_forwarder::free_checks_paused()
-                && relay.is_some_and(crate::gate::Report::cut_off),
+            cut_off: relay.is_some_and(crate::gate::Report::cut_off),
             net_ok: gate.net_ok,
             relay_exe: relay.map(|r| r.exe.clone()).unwrap_or_default(),
             verify: gate.verify.as_ref().map(|v| (aged(v.ago), v.url.clone())),
@@ -272,9 +248,6 @@ impl Facts {
                 .as_ref()
                 .map(|o| (aged(o.ago), o.kind, o.model.clone())),
             unauthorized: gate.unauthorized.map(|u| (aged(u.ago), u.count)),
-            free_active: matches!(s.group_proxy, crate::ops::State::On),
-            paid_antigravity,
-            paid_restart_needed: s.paid_restart_needed.clone(),
         }
     }
 }
@@ -332,10 +305,6 @@ pub fn switch_text(cap: Cap) -> (&'static str, &'static str) {
             "Antigravity connections to these two servers pass through a local intermediary \
              on your computer. It selects a route that actually works and switches \
              automatically. It does not decrypt content; it only forwards data.",
-        ),
-        Cap::GroupProxy => (
-            "FREE license",
-            "Dedicated group server: only model requests use this route.",
         ),
         Cap::OwnProxy => (
             "Custom HTTP proxy",
@@ -466,15 +435,6 @@ pub fn blocker_line(b: &crate::gate::Blocker) -> String {
         _ => "reason unknown".to_string(),
     };
     format!("{what} ({}): {why} — {}", b.addr, b.error)
-}
-
-fn english_join(items: &[String]) -> String {
-    match items {
-        [] => String::new(),
-        [only] => only.clone(),
-        [first, second] => format!("{first} and {second}"),
-        [.., last] => format!("{}, and {last}", items[..items.len() - 1].join(", ")),
-    }
 }
 
 pub fn headline(f: &Facts) -> Headline {
@@ -664,56 +624,16 @@ pub fn headline(f: &Facts) -> Headline {
         }
     }
 
-    if !f.paid_restart_needed.is_empty() {
-        let apps = english_join(&f.paid_restart_needed);
-        return Headline {
-            tone: Tone::Action,
-            title: format!("{apps} must be restarted"),
-            detail: format!("Restart {apps} to activate PAID mode."),
-            action: None,
-        };
-    }
-
     if let Some(ago) = f
         .dropped
         .filter(|ago| unanswered(*ago) && f.refusal.is_none_or(|(r, _)| r > *ago))
     {
-        let extra = f
-            .paid_error
-            .as_ref()
-            .filter(|(err_ago, _)| unanswered(*err_ago))
-            .map(|(_, err)| {
-                format!(
-                    " {} ({}, ID {}). See the Log tab for details.",
-                    err.summary, err.host, err.conn_id
-                )
-            })
-            .unwrap_or_default();
         return Headline {
             tone: Tone::Action,
             title: "Model request was interrupted".into(),
             detail: format!(
-                "Antigravity lost its connection {}.{extra} Send another message to check the connection.",
+                "Antigravity lost its connection {}. Send another message to check the connection.",
                 ago_text(ago)
-            ),
-            action: None,
-        };
-    }
-
-    if let Some((err_ago, err)) = f
-        .paid_error
-        .as_ref()
-        .filter(|(ago, _)| unanswered(*ago) && f.refusal.is_none_or(|(r, _)| r > *ago))
-    {
-        return Headline {
-            tone: Tone::Action,
-            title: "PAID server error".into(),
-            detail: format!(
-                "{} ({}, ID {}) — {}. See the Log tab for details.",
-                err.summary,
-                err.host,
-                err.conn_id,
-                ago_text(*err_ago)
             ),
             action: None,
         };
@@ -732,13 +652,6 @@ pub fn headline(f: &Facts) -> Headline {
             return blocked(b, &f.relay_exe);
         }
         let (ago, lines) = f.refusal.unwrap_or_default();
-        let via_free = f.answered.as_ref().is_some_and(Answered::via_free);
-        let suggest_free = !via_free && !f.free_active && !f.paid_antigravity;
-        let free_hint = if suggest_free {
-            " A FREE license is recommended; it provides a more stable bypass."
-        } else {
-            ""
-        };
         if ago > FIXING_FOR {
             return Headline {
                 tone: Tone::Wait,
@@ -746,29 +659,20 @@ pub fn headline(f: &Facts) -> Headline {
                 detail: format!(
                     "The last error 400 was {} and the model has not replied since. \
                      Send a message in Antigravity. If the error occurs again, the bypass will detect it \
-                     and switch routes automatically.{free_hint}",
+                     and switch routes automatically.",
                     ago_text(ago)
                 ),
                 action: None,
             };
         }
         if lines >= STUCK_LINES {
-            let detail = if via_free {
-                format!(
-                    "Last error: {}. Error 400 came through the FREE route. Restart \
-                     Antigravity and send another message. If that does not help, {}",
-                    ago_text(ago),
-                    super::report::when_stuck()
-                )
-            } else {
-                format!(
-                    "Last error: {}. The bypass is trying routes automatically, but none has worked yet.{free_hint} \
-                     If you use a VPN or proxy, try disabling it or switching servers, \
-                     then send another message. If that does not help, {}",
-                    ago_text(ago),
-                    super::report::when_stuck()
-                )
-            };
+            let detail = format!(
+                "Last error: {}. The bypass is trying local and user-configured routes automatically, but none has worked yet. \
+                 If you use a VPN or proxy, try disabling it or switching servers, then send another message. \
+                 If that does not help, {}",
+                ago_text(ago),
+                super::report::when_stuck()
+            );
             return Headline {
                 tone: Tone::Action,
                 title: "Error 400 keeps recurring".into(),
@@ -777,33 +681,19 @@ pub fn headline(f: &Facts) -> Headline {
             };
         }
         let detail = match &f.answered {
-            Some(a) if a.via_free() => {
-                if !a.acted.is_empty() {
-                    format!(
-                        "Error 400 {}. {}. Restart Antigravity and send another message.",
-                        ago_text(ago),
-                        capitalise(&a.acted)
-                    )
-                } else {
-                    format!(
-                        "Error 400 {} (FREE route). Restart Antigravity and send another message.",
-                        ago_text(ago)
-                    )
-                }
-            }
             Some(a) if a.bypassed => format!(
                 "Error 400 {}. Antigravity contacted Google outside the bypass. Within a minute, its \
                  requests should use the bypass. Send another message; if that does not help, \
-                 restart Antigravity.{free_hint}",
+                 restart Antigravity.",
                 ago_text(ago)
             ),
             Some(a) if !a.acted.is_empty() => format!(
-                "Error 400 {}. {}. Send another message.{free_hint}",
+                "Error 400 {}. {}. Send another message.",
                 ago_text(ago),
                 capitalise(&a.acted)
             ),
             _ => format!(
-                "Error 400 {}. The bypass detected it and is adjusting. Send another message.{free_hint}",
+                "Error 400 {}. The bypass detected it and is adjusting. Send another message.",
                 ago_text(ago)
             ),
         };
@@ -928,14 +818,14 @@ mod tests {
         let f = Facts {
             refusal: Some((secs(300), 4)),
             answer: Some(secs(60)),
-            route: Some("built-in exit".into()),
+            route: Some(crate::routes::Kind::Direct.label().into()),
             ..working()
         };
         let h = headline(&f);
         assert_eq!(h.tone, Tone::Ok);
         assert_eq!(h.title, "Working");
         assert!(h.detail.contains("1 minute ago"), "{}", h.detail);
-        assert!(h.detail.contains("built-in exit"), "{}", h.detail);
+        assert!(h.detail.contains("direct"), "{}", h.detail);
     }
 
     /// Found live: an answer, then a refusal, then quiet. Once the refusal is
@@ -1380,52 +1270,6 @@ mod tests {
     }
 
     #[test]
-    fn paid_error_and_dropped_with_cause_surface_conn_id_and_summary() {
-        let err = crate::gate::PaidFailure {
-            at: crate::gate::now_unix().saturating_sub(15),
-            conn_id: "c778899".into(),
-            host: "daily-cloudcode-pa.googleapis.com:443".into(),
-            stage: "pre_connect_status".into(),
-            status: 503,
-            reason: "store_timeout".into(),
-            summary: "Storefront license check failed (503)".into(),
-        };
-        let f_only = Facts {
-            paid_error: Some((secs(15), err.clone())),
-            answer: Some(secs(600)),
-            ..working()
-        };
-        let h_only = headline(&f_only);
-        assert_eq!(h_only.tone, Tone::Action);
-        assert_eq!(h_only.title, "PAID server error");
-        assert!(h_only.detail.contains("c778899"), "{}", h_only.detail);
-        assert!(
-            h_only
-                .detail
-                .contains("Storefront license check failed (503)"),
-            "{}",
-            h_only.detail
-        );
-
-        let f_drop = Facts {
-            dropped: Some(secs(10)),
-            paid_error: Some((secs(12), err)),
-            answer: Some(secs(600)),
-            ..working()
-        };
-        let h_drop = headline(&f_drop);
-        assert_eq!(h_drop.title, "Model request was interrupted");
-        assert!(h_drop.detail.contains("c778899"), "{}", h_drop.detail);
-        assert!(h_drop.detail.contains("Log"), "{}", h_drop.detail);
-
-        let recovered = Facts {
-            answer: Some(secs(2)),
-            ..f_drop
-        };
-        assert_eq!(headline(&recovered).tone, Tone::Ok);
-    }
-
-    #[test]
     fn facts_read_requires_relay_last_ok_proof_for_route_badge() {
         let mut s = Status {
             admin: true,
@@ -1435,9 +1279,7 @@ mod tests {
             dns: crate::ops::State::On,
             local_proxy: crate::ops::State::On,
             own_proxy: crate::ops::State::Off,
-            group_proxy: crate::ops::State::Off,
             own_proxy_configured: false,
-            group_proxy_configured: false,
             dns_rotation: crate::ops::State::Off,
             vpn: None,
             own_proxy_text: String::new(),
@@ -1446,8 +1288,6 @@ mod tests {
             relay_running: true,
             rules: true,
             providers: Vec::new(),
-            paid_apps: Vec::new(),
-            paid_restart_needed: Vec::new(),
             relay_egress: None,
         };
         s.installs.push(crate::ops::InstallRow {
@@ -1472,7 +1312,7 @@ mod tests {
         let facts_no_proof = Facts::read(&s, &no_proof_view, Duration::ZERO);
         assert_eq!(facts_no_proof.route, None);
 
-        let paid_proof_view = View {
+        let local_proof_view = View {
             answered: Some(crate::ls_log::Sighting {
                 ago: secs(2),
                 count: 1,
@@ -1481,237 +1321,15 @@ mod tests {
                 at: now,
                 last_ok: Some(crate::gate::Proof {
                     at: now.saturating_sub(2),
-                    route: crate::routes::PAID_LABEL.into(),
+                    route: crate::routes::Kind::Own.label().into(),
                 }),
                 ..Default::default()
             }),
             ..Default::default()
         };
-        let facts_paid_proof = Facts::read(&s, &paid_proof_view, Duration::ZERO);
-        assert_eq!(
-            facts_paid_proof.route.as_deref(),
-            Some(crate::routes::PAID_LABEL)
-        );
+        let facts_local_proof = Facts::read(&s, &local_proof_view, Duration::ZERO);
+        assert_eq!(facts_local_proof.route.as_deref(), Some("own proxy"));
     }
 
-    #[test]
-    fn non_free_400_advises_getting_free_only_when_free_is_inactive() {
-        let fixing_no_free = Facts {
-            refusal: Some((secs(20), 4)),
-            answered: Some(Answered {
-                acted: "route “built-in exit” deferred for 5 minutes".into(),
-                route: crate::routes::Kind::Exits.label().into(),
-                bypassed: false,
-            }),
-            free_active: false,
-            ..working()
-        };
-        let h_fixing = headline(&fixing_no_free);
-        assert_eq!(h_fixing.tone, Tone::Fixing);
-        assert!(
-            h_fixing.detail.contains("A FREE license is recommended"),
-            "{}",
-            h_fixing.detail
-        );
-        assert!(
-            !h_fixing.detail.contains("Restart Antigravity"),
-            "{}",
-            h_fixing.detail
-        );
 
-        let stuck_no_free = Facts {
-            refusal: Some((secs(20), STUCK_LINES)),
-            ..fixing_no_free.clone()
-        };
-        let h_stuck = headline(&stuck_no_free);
-        assert_eq!(h_stuck.tone, Tone::Action);
-        assert!(
-            h_stuck.detail.contains("A FREE license is recommended"),
-            "{}",
-            h_stuck.detail
-        );
-
-        let fixing_with_free = Facts {
-            free_active: true,
-            ..fixing_no_free.clone()
-        };
-        let h_with_free = headline(&fixing_with_free);
-        assert!(
-            !h_with_free.detail.contains("FREE"),
-            "{}",
-            h_with_free.detail
-        );
-
-        let fixing_with_paid = Facts {
-            paid_antigravity: true,
-            ..fixing_no_free
-        };
-        let h_with_paid = headline(&fixing_with_paid);
-        assert!(
-            !h_with_paid.detail.contains("FREE"),
-            "{}",
-            h_with_paid.detail
-        );
-    }
-
-    #[test]
-    fn free_400_advises_restarting_antigravity_without_suggesting_free() {
-        let free_route = crate::routes::Kind::Group.label().to_string();
-        let fixing_free = Facts {
-            refusal: Some((secs(15), 4)),
-            answered: Some(Answered {
-                acted: "route “group proxy” deferred for 5 minutes".into(),
-                route: free_route.clone(),
-                bypassed: false,
-            }),
-            free_active: true,
-            ..working()
-        };
-        let h_fixing = headline(&fixing_free);
-        assert_eq!(h_fixing.tone, Tone::Fixing);
-        assert!(
-            h_fixing.detail.contains("Restart Antigravity"),
-            "{}",
-            h_fixing.detail
-        );
-        assert!(
-            !h_fixing.detail.contains("get a FREE license"),
-            "{}",
-            h_fixing.detail
-        );
-
-        let fixing_free_no_acted = Facts {
-            answered: Some(Answered {
-                acted: String::new(),
-                route: free_route,
-                bypassed: false,
-            }),
-            ..fixing_free.clone()
-        };
-        let h_no_acted = headline(&fixing_free_no_acted);
-        assert!(
-            h_no_acted.detail.contains("Restart Antigravity"),
-            "{}",
-            h_no_acted.detail
-        );
-
-        let stuck_free = Facts {
-            refusal: Some((secs(15), STUCK_LINES)),
-            ..fixing_free
-        };
-        let h_stuck = headline(&stuck_free);
-        assert_eq!(h_stuck.tone, Tone::Action);
-        assert!(
-            h_stuck.detail.contains("Restart Antigravity"),
-            "{}",
-            h_stuck.detail
-        );
-        assert!(
-            !h_stuck.detail.contains("get a FREE license"),
-            "{}",
-            h_stuck.detail
-        );
-    }
-
-    #[test]
-    fn facts_read_tracks_last_400_route_and_free_active_state() {
-        let mut s = Status {
-            admin: true,
-            installs: Vec::new(),
-            client_patch: crate::ops::State::On,
-            watchdog: crate::ops::State::On,
-            dns: crate::ops::State::On,
-            local_proxy: crate::ops::State::On,
-            own_proxy: crate::ops::State::Off,
-            group_proxy: crate::ops::State::On,
-            own_proxy_configured: false,
-            group_proxy_configured: true,
-            dns_rotation: crate::ops::State::Off,
-            vpn: None,
-            own_proxy_text: String::new(),
-            custom_dns_text: String::new(),
-            relay_outdated: false,
-            relay_running: true,
-            rules: true,
-            providers: Vec::new(),
-            paid_apps: Vec::new(),
-            paid_restart_needed: Vec::new(),
-            relay_egress: None,
-        };
-        let now = crate::gate::now_unix();
-        let view = View {
-            refused_long: Some(crate::ls_log::Sighting {
-                ago: secs(5),
-                count: 4,
-            }),
-            seen: Some(crate::ls_log::Sighting {
-                ago: secs(5),
-                count: 4,
-            }),
-            relay: Some(crate::gate::Report {
-                at: now,
-                last_400: Some(crate::gate::Episode {
-                    at: now.saturating_sub(4),
-                    count: 4,
-                    acted: "route deferred".into(),
-                    route: crate::routes::Kind::Group.label().into(),
-                    bypassed: false,
-                }),
-                ..Default::default()
-            }),
-            ..Default::default()
-        };
-        let f_on = Facts::read(&s, &view, Duration::ZERO);
-        assert!(f_on.free_active);
-        assert!(f_on.answered.as_ref().is_some_and(Answered::via_free));
-
-        for inactive in [
-            crate::ops::State::Off,
-            crate::ops::State::Partial("rejected".into()),
-            crate::ops::State::OffNote("disabled".into()),
-        ] {
-            s.group_proxy = inactive;
-            assert!(!Facts::read(&s, &view, Duration::ZERO).free_active);
-        }
-    }
-
-    #[test]
-    fn paid_restart_needed_asks_user_to_restart_specific_apps() {
-        let f1 = Facts {
-            paid_restart_needed: vec!["Antigravity 2.0".into()],
-            ..working()
-        };
-        let h1 = headline(&f1);
-        assert_eq!(h1.tone, Tone::Action);
-        assert_eq!(h1.title, "Antigravity 2.0 must be restarted");
-        assert!(h1
-            .detail
-            .contains("Restart Antigravity 2.0 to activate PAID mode"));
-
-        let f2 = Facts {
-            paid_restart_needed: vec!["Antigravity 2.0".into(), "Codex CLI".into()],
-            ..working()
-        };
-        let h2 = headline(&f2);
-        assert_eq!(h2.tone, Tone::Action);
-        assert_eq!(h2.title, "Antigravity 2.0 and Codex CLI must be restarted");
-        assert!(h2.detail.contains("Antigravity 2.0 and Codex CLI"));
-
-        let f3 = Facts {
-            paid_restart_needed: vec![
-                "Antigravity 2.0".into(),
-                "Codex CLI".into(),
-                "Other app".into(),
-            ],
-            ..working()
-        };
-        let h3 = headline(&f3);
-        assert_eq!(
-            h3.title,
-            "Antigravity 2.0, Codex CLI, and Other app must be restarted"
-        );
-
-        let f_clear = working();
-        assert_eq!(headline(&f_clear).tone, Tone::Wait);
-    }
 }

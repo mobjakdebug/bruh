@@ -387,10 +387,8 @@ pub const PROVIDERS: &[Provider] = &[
     // link on 2026-09-18, both its resolvers answer both gate hosts with genuine
     // Google (`172.217.x`, the set 8.8.8.8 gives) and substitute only
     // `generativelanguage`, which is not ours to route (D18). It never won a race
-    // for either name, so all it contributed was a third party seeing the query,
-    // and a row in the window promising something it does not do. Its patcher
-    // reaches the gate hosts through its credentialed CONNECT relay instead, and
-    // that path is already a route of its own (`routes::Kind::Relay`).
+    // for either name, so all it contributed was a third party seeing the query
+    // and a row in the window promising something it does not do.
 ];
 
 /// Addresses are the three `dns.dns-ai.ru` resolves to, hardcoded so the relay can

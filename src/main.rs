@@ -18,8 +18,6 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 mod asar;
-#[cfg(test)]
-mod auth;
 mod background;
 mod canary;
 mod deactivate;
@@ -33,12 +31,10 @@ mod egress;
 mod elevate;
 mod endpoint;
 mod gate;
-pub mod group;
-mod group_key;
 mod gui;
+mod legacy_paid;
 mod health;
 mod hosts_pin;
-mod hwid;
 mod instances;
 #[cfg(windows)]
 mod launch_guard;
@@ -50,7 +46,6 @@ mod net;
 #[cfg(not(target_os = "windows"))]
 mod netif;
 mod ops;
-mod paid;
 #[cfg(windows)]
 mod paid_firewall;
 #[cfg(windows)]
@@ -644,41 +639,10 @@ fn main() {
     unix_update::finish_if_requested();
     #[cfg(windows)]
     if let Some(mode) = env::args_os().nth(1) {
-        if mode == "--set-paid-mode" {
-            let result = match env::args().nth(2).as_deref() {
-                Some("on") => paid_windows::start(),
-                Some("off") => paid_windows::disable(),
-                _ => Err("Unknown PAID routing mode".into()),
-            };
-            if let Err(error) = result {
-                dns_forwarder::log_proxy(&error);
-                std::process::exit(1);
-            }
-            return;
-        }
-        if mode == "--set-paid-apps" {
-            let raw = env::args().nth(2).unwrap_or_default();
-            let err_file = env::args_os().nth(3).map(PathBuf::from);
-            let result = if raw.trim().eq_ignore_ascii_case("none") || raw.trim().is_empty() {
-                paid_windows::apply_apps(&[])
-            } else {
-                let apps: Vec<_> = raw
-                    .split(',')
-                    .filter_map(crate::paid::PaidApp::from_id)
-                    .collect();
-                paid_windows::apply_apps(&apps)
-            };
-            if let Err(error) = result {
-                dns_forwarder::log_proxy(&error);
-                if let Some(path) = err_file {
-                    let _ = fs::write(path, &error);
-                }
-                std::process::exit(1);
-            }
-            return;
-        }
+        // Kept for the old installer/uninstaller contract. It is cleanup only;
+        // no command-line mode can reactivate retired routing.
         if mode == "--clear-paid-mode" {
-            std::process::exit(if paid_windows::disable().is_ok() {
+            std::process::exit(if legacy_paid::clean().is_ok() {
                 0
             } else {
                 1

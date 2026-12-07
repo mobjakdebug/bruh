@@ -1162,11 +1162,11 @@ def build_linux_bundle(version, output_dir, distro=None, jobs=None, defer_prune=
 # The Apple-Silicon build, cross-compiled in the same WSL distro as the Linux one
 # (owner, 2026-11-07: one `python build_rust.py` yields all three). It used to
 # exist only on a GitHub Actions macos-14 runner (D43), which builds what was
-# pushed, not this working tree, and needs the private route files as repo
-# secrets. cargo-zigbuild links Mach-O itself; what it lacks is Apple's
-# frameworks (eframe links AppKit, Metal, QuartzCore), so an extracted
-# MacOSX*.sdk is needed once, under MACOS_SDK_DIR in the distro. zig's linker
-# ad-hoc signs an arm64 executable, which is all the kernel demands to run it
+# pushed, not this working tree. cargo-zigbuild links Mach-O itself; what it
+# lacks is Apple's frameworks (eframe links AppKit, Metal, QuartzCore), so an
+# extracted MacOSX*.sdk is needed once, under MACOS_SDK_DIR in the distro.
+# zig's linker ad-hoc signs an arm64 executable, which is all the kernel demands
+# to run it
 # once the quarantine flag is gone (the launcher strips it); the patcher re-signs
 # the files it edits on the Mac itself (G88), so no codesign is needed here.
 MACOS_TARGET = "aarch64-apple-darwin"
@@ -1584,61 +1584,6 @@ def _cleanup_orphaned_staging(target_dir):
             _remove(entry.path)
 
 
-def sync_tariffs_to_vitrina():
-    import html as _html
-    tariffs_path = os.path.abspath("tariffs.json")
-    vitrina_html = os.path.normpath(os.path.join(os.getcwd(), "..", "Nova.gratis", "site", "store", "index.html"))
-    if not os.path.isfile(tariffs_path) or not os.path.isfile(vitrina_html):
-        return
-    with open(tariffs_path, "r", encoding="utf-8") as f:
-        data = json.load(f)
-
-    def render_inline_links(text):
-        parts = []
-        pos = 0
-        for m in re.finditer(r"\[([^\]]+)\]\((https://[^)]+)\)", text):
-            parts.append(_html.escape(text[pos:m.start()]))
-            parts.append(
-                f'<a href="{_html.escape(m.group(2))}" target="_blank" rel="noopener noreferrer">'
-                f'{_html.escape(m.group(1))}</a>'
-            )
-            pos = m.end()
-        parts.append(_html.escape(text[pos:]))
-        return "".join(parts)
-
-    def render_section(sec):
-        items = "\n".join(f"            <li>{render_inline_links(p)}</li>" for p in sec["points"])
-        note_html = ""
-        note = sec.get("support_note")
-        if note:
-            note_html = (
-                f'\n          <p class="muted">{_html.escape(note["prefix"])}'
-                f'<a href="{_html.escape(note["url"])}" target="_blank" rel="noopener noreferrer">'
-                f'{_html.escape(note["link_text"])}</a>{_html.escape(note["suffix"])}</p>'
-            )
-        return (
-            f'          <p><strong>{_html.escape(sec["title"])}</strong> — {_html.escape(sec["subtitle"])}</p>\n'
-            f"          <ul>\n{items}\n          </ul>{note_html}"
-        )
-
-    inner = "\n".join([
-        f'          <p>{render_inline_links(data["intro"])}</p>',
-        render_section(data["free"]),
-        render_section(data["paid"]),
-        f'          <p class="muted">{render_inline_links(data["outro"])}</p>',
-    ])
-    replacement = f"<!-- TARIFFS:START -->\n{inner}\n          <!-- TARIFFS:END -->"
-    with open(vitrina_html, "r", encoding="utf-8") as f:
-        src = f.read()
-    updated = re.sub(r"<!-- TARIFFS:START -->.*?<!-- TARIFFS:END -->", replacement, src, flags=re.DOTALL)
-    if updated != src:
-        with open(vitrina_html, "w", encoding="utf-8", newline="\n") as f:
-            f.write(updated)
-        print("[INFO] FREE/PAID tariffs synchronized with the Storefront")
-    else:
-        print("[INFO] FREE/PAID tariffs in the Storefront are already up to date")
-
-
 def main(argv=None):
     parser = argparse.ArgumentParser(description="Build AI Unlocker")
     parser.add_argument(
@@ -1665,9 +1610,8 @@ def main(argv=None):
     os.chdir(os.path.dirname(os.path.abspath(__file__)))
     t_total_start = time.monotonic()
     print("[INFO] Starting build process...")
-    sync_tariffs_to_vitrina()
 
-    VERSION = "2.37.0.5"
+    VERSION = "2.37.0.7"
     version = VERSION
     cargo_version = ".".join(version.split("_")[0].split(".")[:3])
     print(f"[INFO] Build version: {version}")

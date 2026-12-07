@@ -5,13 +5,9 @@
 
 mod icon;
 mod main_view;
-#[cfg(windows)]
-mod paid_activation;
 pub(crate) mod renderer;
 pub(crate) mod report;
 pub(crate) mod status;
-#[cfg(debug_assertions)]
-mod store_test;
 mod theme;
 mod update_controls;
 mod widgets;
@@ -27,7 +23,6 @@ use crate::settings::Settings;
 use crate::update::{self, ReleaseInfo};
 
 pub const TELEGRAM_GROUP_URL: &str = "https://t.me/nova_txt";
-pub const TELEGRAM_KEYS_URL: &str = "https://t.me/nova_txt/69864";
 pub const DONATE_URL: &str = "https://nova.gratis/donate/";
 
 const WIN_W: f32 = 940.0;
@@ -44,10 +39,6 @@ enum Screen {
 
 pub struct App {
     screen: Screen,
-    #[cfg(windows)]
-    paid_activation: paid_activation::PaidActivation,
-    #[cfg(debug_assertions)]
-    store_test: Option<store_test::Activation>,
     /// Raised when a newer release is on GitHub.
     update: Option<ReleaseInfo>,
     update_rx: Receiver<Option<ReleaseInfo>>,
@@ -77,7 +68,6 @@ pub struct App {
 
     own_proxy_input: String,
     custom_dns_input: String,
-    group_key_input: String,
     /// The provider list as the window is drawing it right now.
     ///
     /// Kept beside the worker's snapshot so a drag can reorder it on the spot.
@@ -99,8 +89,6 @@ pub struct App {
     /// Set instead when there was nowhere to write it and the text went to the
     /// clipboard alone.
     report_clipboard_at: Option<std::time::Instant>,
-    /// Last time running PAID processes were checked for missing proxy env.
-    last_paid_restart_check: Option<std::time::Instant>,
     /// Frames drawn so far, up to the few it takes to call the renderer proven
     /// (`renderer::confirm`).
     frames: u8,
@@ -141,10 +129,6 @@ impl App {
         theme::set_preference(&cc.egui_ctx, settings.theme);
         Self {
             screen: Screen::Main,
-            #[cfg(debug_assertions)]
-            store_test: store_test::Activation::from_env(),
-            #[cfg(windows)]
-            paid_activation: paid_activation::PaidActivation::new(),
             update: None,
             update_rx,
             app_update: update_controls::Update::default(),
@@ -162,9 +146,6 @@ impl App {
             main_view: main_view::ViewState::default(),
             own_proxy_input: settings.own_proxy.clone(),
             custom_dns_input: settings.custom_dns.clone(),
-            // The saved code stays in the field across restarts and updates,
-            // where it can be seen and replaced.
-            group_key_input: settings.group_key.clone(),
             providers_local: Vec::new(),
             providers_reordering: false,
             vpn_path_copied: None,
@@ -172,7 +153,6 @@ impl App {
             path_dialog_error: None,
             report_saved: None,
             report_clipboard_at: None,
-            last_paid_restart_check: None,
             frames: 0,
             theme: settings.theme,
             last_icon_dark: None,
@@ -181,7 +161,7 @@ impl App {
 
     fn is_busy(&self) -> bool {
         #[cfg(windows)]
-        if self.paid_activation.busy() || self.startup.applying() {
+        if self.startup.applying() {
             return true;
         }
         self.busy.is_some()
@@ -259,11 +239,6 @@ impl App {
                 }
                 Event::Busy(what) => self.busy = what,
                 Event::ProxySaved(cap, result) => self.main_view.proxy_saved(cap, result),
-                Event::PaidRestartNeeded(list) => {
-                    if let Some(status) = &mut self.status {
-                        status.paid_restart_needed = list;
-                    }
-                }
                 Event::Deactivated => {
                     self.busy = None;
                     self.screen = Screen::Deactivated;
@@ -304,44 +279,9 @@ impl eframe::App for App {
                 #[cfg(windows)]
                 {
                     self.startup.tick();
-                    self.paid_activation.tick(ui.ctx());
-                    for line in self.paid_activation.take_logs() {
-                        if self.log.len() >= LOG_LIMIT {
-                            self.log.remove(0);
-                        }
-                        self.log.push((Level::Warn, line));
-                    }
-                    if self.paid_activation.take_applied() {
-                        self.last_paid_restart_check = None;
-                        self.worker.send(Cmd::RefreshSystem);
-                    }
-                    let should_poll_restart = crate::paid::enabled()
-                        || self
-                            .status
-                            .as_ref()
-                            .is_some_and(|s| !s.paid_restart_needed.is_empty());
-                    if should_poll_restart {
-                        let due = self
-                            .last_paid_restart_check
-                            .is_none_or(|at| at.elapsed() >= std::time::Duration::from_secs(2));
-                        if due {
-                            self.last_paid_restart_check = Some(std::time::Instant::now());
-                            self.worker.send(Cmd::RefreshPaidRestart);
-                        }
-                        ui.ctx()
-                            .request_repaint_after(std::time::Duration::from_secs(2));
-                    }
-                }
-                #[cfg(debug_assertions)]
-                if let Some(activation) = &mut self.store_test {
-                    activation.tick(ui.ctx());
                 }
                 main_view::view(self, ui);
                 main_view::path_dialog(self, &ui.ctx().clone());
-                #[cfg(windows)]
-                {
-                    self.paid_activation.dialog(ui.ctx());
-                }
                 update_controls::update_dialog(self, ui.ctx());
             }
             Screen::Deactivated => {

@@ -53,7 +53,6 @@ pub enum Cap {
     LocalProxy,
     /// The user's own HTTP proxy.
     OwnProxy,
-    GroupProxy,
     /// Whether the DNS pool rotates, or only its first enabled member answers.
     DnsRotation,
     // `VpnDetect` is gone (D25): the layer no longer stands down for a tunnel,
@@ -76,7 +75,6 @@ impl Cap {
             Cap::Dns => "DNS bypass",
             Cap::LocalProxy => "Local proxy",
             Cap::OwnProxy => "Custom HTTP proxy",
-            Cap::GroupProxy => "FREE license",
             Cap::DnsRotation => "DNS server rotation",
         }
     }
@@ -195,9 +193,7 @@ pub struct Status {
     pub dns: State,
     pub local_proxy: State,
     pub own_proxy: State,
-    pub group_proxy: State,
     pub own_proxy_configured: bool,
-    pub group_proxy_configured: bool,
     pub dns_rotation: State,
     /// What the last measurement saw. `None` means it has not been taken yet;
     /// taking it spawns PowerShell, so it is not done on every refresh.
@@ -215,8 +211,6 @@ pub struct Status {
     /// queries ever reach, and the status card has to be able to say so.
     pub rules: bool,
     pub providers: Vec<ProviderRow>,
-    pub paid_apps: Vec<crate::paid::PaidAppStatus>,
-    pub paid_restart_needed: Vec<String>,
     /// Where **our own** service's connections leave. `None` when there was
     /// nothing to read, or no tunnel to read it against.
     ///
@@ -235,7 +229,6 @@ impl Status {
             Cap::Dns => &self.dns,
             Cap::LocalProxy => &self.local_proxy,
             Cap::OwnProxy => &self.own_proxy,
-            Cap::GroupProxy => &self.group_proxy,
             Cap::DnsRotation => &self.dns_rotation,
         }
     }
@@ -243,10 +236,7 @@ impl Status {
     /// The bypass master switch. Derived, never stored: it is on when any part
     /// of the bypass is, which keeps one truth instead of two.
     pub fn bypass_on(&self) -> bool {
-        self.dns.is_on()
-            || self.local_proxy.is_on()
-            || self.group_proxy.is_on()
-            || self.own_proxy.is_on()
+        self.dns.is_on() || self.local_proxy.is_on() || self.own_proxy.is_on()
     }
 }
 
@@ -256,16 +246,11 @@ impl Status {
 /// proxy variable may name it (I53) — the worker runs these in order, so DNS
 /// finishes first. OFF: the variable comes off *before* the listener it names
 /// goes away, or a sign-in that lands in between dials a dead port (G31).
-pub fn bypass_order(on: bool, group_configured: bool) -> Vec<Cap> {
+pub fn bypass_order(on: bool) -> Vec<Cap> {
     if on {
-        // The user's own proxy is theirs to switch on: it needs an address.
-        let mut caps = vec![Cap::Dns, Cap::LocalProxy];
-        if group_configured {
-            caps.push(Cap::GroupProxy);
-        }
-        caps
+        vec![Cap::Dns, Cap::LocalProxy]
     } else {
-        vec![Cap::LocalProxy, Cap::OwnProxy, Cap::GroupProxy, Cap::Dns]
+        vec![Cap::LocalProxy, Cap::OwnProxy, Cap::Dns]
     }
 }
 
@@ -286,7 +271,6 @@ pub enum Event {
     /// dims the switches in between so a second click cannot queue a race.
     Busy(Option<String>),
     ProxySaved(Cap, Result<(), String>),
-    PaidRestartNeeded(Vec<String>),
     Deactivated,
 }
 
@@ -320,8 +304,6 @@ pub enum Cmd {
     DeepRefresh,
     /// Re-read system state cheaply without re-scanning full Language Server binaries.
     RefreshSystem,
-    /// Re-read running PAID processes to check whether any still need restart.
-    RefreshPaidRestart,
     Set(Cap, bool),
     AddPath(PathBuf),
     #[allow(dead_code)]
@@ -335,10 +317,6 @@ pub enum Cmd {
         enable: bool,
     },
     SetCustomDns(String),
-    SetGroupKey {
-        text: String,
-        enable: bool,
-    },
     SetProvider(String, bool),
     /// The whole pool in the order the user dragged it into.
     ReorderProviders(Vec<String>),
@@ -564,17 +542,6 @@ fn run_worker(
             Cmd::RefreshSystem => {
                 push_status(&mut ctx, Scan::System);
             }
-            Cmd::RefreshPaidRestart => {
-                #[cfg(windows)]
-                let list = crate::paid_windows::paid_apps_needing_restart()
-                    .into_iter()
-                    .map(str::to_string)
-                    .collect();
-                #[cfg(not(windows))]
-                let list = Vec::new();
-                let _ = ctx.events.send(Event::PaidRestartNeeded(list));
-                (ctx.wake)();
-            }
             Cmd::Set(cap, on) => {
                 ctx.busy(Some(cap.title()));
                 apply(&mut ctx, cap, on);
@@ -649,15 +616,6 @@ fn run_worker(
                 ctx.settings.save();
                 push_status(&mut ctx, Scan::Settings);
             }
-            Cmd::SetGroupKey { text, enable } => {
-                ctx.busy(Some("Checking key"));
-                let result = set_group_key(&mut ctx, &text, enable);
-                if result.is_ok() {
-                    push_status(&mut ctx, scan_after(Cap::GroupProxy));
-                }
-                proxy_saved(&ctx, Cap::GroupProxy, result);
-                ctx.busy(None);
-            }
             Cmd::EnableAll => {
                 ctx.busy(Some("Enabling"));
                 enable_all(&mut ctx);
@@ -680,7 +638,6 @@ fn run_worker(
                 ctx.settings.patch_declined = true;
                 ctx.settings.dns = false;
                 ctx.settings.local_proxy = false;
-                ctx.settings.group_proxy = false;
                 ctx.settings.own_proxy_enabled = false;
                 if !ctx.settings.save() {
                     ctx.log(
@@ -786,32 +743,21 @@ fn startup_housekeeping(ctx: &mut Ctx) {
     #[cfg(windows)]
     let _ = crate::launch_guard::uninstall();
     #[cfg(windows)]
-    let paid_startup = {
-        let apps = crate::paid::active_apps();
-        if apps.is_empty()
-            || (crate::paid_windows::kill_switch_configured(&apps)
-                && !background::relay_is_outdated())
-        {
-            false
-        } else {
-            ctx.busy(Some("Setting up PAID protection…"));
-            match crate::paid_windows::transition_apps(&apps) {
-                Ok(()) => {
-                    ctx.settings = Settings::load();
-                    ctx.log(Level::Ok, "PAID protection was applied automatically.");
-                }
-                Err(error) => ctx.log(
-                    Level::Err,
-                    format!("Automatic PAID protection setup: {error}"),
-                ),
+    if crate::legacy_paid::pending() {
+        if is_admin() {
+            if let Err(error) = crate::legacy_paid::clean() {
+                ctx.log(Level::Err, format!("Could not remove previous routing settings: {error}"));
+            } else {
+                ctx.log(Level::Info, "Removed previous routing settings; current routes are local or user-provided.");
             }
-            ctx.busy(None);
-            true
+        } else {
+            ctx.log(
+                Level::Warn,
+                "Previous routing settings need cleanup. Restart AI Unlocker as an administrator to remove its old firewall rules.",
+            );
         }
-    };
-    #[cfg(not(windows))]
-    let paid_startup = false;
-    if crate::update::started_after_install() && !paid_startup {
+    }
+    if crate::update::started_after_install() {
         refresh_installed_services(ctx);
     }
     if !cfg!(target_os = "windows") || !is_admin() {
@@ -912,7 +858,7 @@ fn first_enabled_provider(s: &Settings) -> Option<&'static str> {
 /// How much of the system has to be re-read after `cap` was flipped.
 ///
 /// The rule is "what could this switch have changed", not "how important is it":
-/// `VerifyTls`, `VpnDetect` and `GroupProxy` write one field of `settings.json`
+/// `VerifyTls` and `VpnDetect` write one field of `settings.json`
 /// and nothing else, so asking Windows about scheduled tasks, NRPT rules and the
 /// user environment afterwards is two seconds of latency buying a byte-identical
 /// answer.
@@ -924,7 +870,6 @@ fn scan_after(cap: Cap) -> Scan {
         Cap::Watchdog | Cap::Dns | Cap::LocalProxy | Cap::OwnProxy | Cap::DnsRotation => {
             Scan::System
         }
-        Cap::GroupProxy => Scan::Settings,
     }
 }
 
@@ -1006,23 +951,6 @@ impl Status {
         // On, but the pool refuses this key (replaced by a newer one, or the PC
         // changed): said on the switch itself, where the user looks.
         self.own_proxy_configured = self.own_proxy.is_on() || upstream::parse(&s.own_proxy).is_ok();
-        self.group_proxy_configured = s.group_proxy_configured();
-        let active_paid = crate::paid::active_apps();
-        for row in &mut self.paid_apps {
-            row.active = active_paid.contains(&row.app);
-        }
-        let ag_paid = active_paid.iter().any(|app| app.is_antigravity());
-        if ag_paid {
-            self.dns = State::Blocked("Antigravity PAID is active".into());
-            self.local_proxy = State::Blocked("Antigravity PAID is active".into());
-            self.group_proxy = State::Blocked("Not needed: PAID is active".into());
-        } else {
-            self.group_proxy = if s.group_proxy_wanted() && crate::group::key_rejected() {
-                State::Partial(crate::group::KEY_DEAD_NOTE.into())
-            } else {
-                on_off(s.group_proxy_wanted())
-            };
-        }
         self.custom_dns_text = s.custom_dns.clone();
         self.dns_rotation = if s.rotate_providers {
             State::On
@@ -1103,18 +1031,6 @@ fn read_status(ctx: &mut Ctx, deep: bool) -> Status {
         State::Off
     };
 
-    #[cfg(windows)]
-    let paid_apps = crate::paid_windows::discover_apps(&installs);
-    #[cfg(not(windows))]
-    let paid_apps = Vec::new();
-    #[cfg(windows)]
-    let paid_restart_needed = crate::paid_windows::paid_apps_needing_restart()
-        .into_iter()
-        .map(str::to_string)
-        .collect();
-    #[cfg(not(windows))]
-    let paid_restart_needed = Vec::new();
-
     Status {
         admin,
         client_patch,
@@ -1131,9 +1047,7 @@ fn read_status(ctx: &mut Ctx, deep: bool) -> Status {
         own_proxy,
         own_proxy_text,
         custom_dns_text: ctx.settings.custom_dns.clone(),
-        group_proxy: State::Off,
         own_proxy_configured: false,
-        group_proxy_configured: false,
         vpn: ctx.vpn,
         dns_rotation: State::Off,
         relay_outdated,
@@ -1141,8 +1055,6 @@ fn read_status(ctx: &mut Ctx, deep: bool) -> Status {
         rules: dns_probe.0,
         relay_egress: ctx.relay_egress,
         providers: Vec::new(),
-        paid_apps,
-        paid_restart_needed,
         installs,
     }
     .with_settings_switches(&ctx.settings)
@@ -1271,7 +1183,7 @@ fn dns_state(
         (true, false) => {
             State::Partial("rules are installed, but the service is not running".into())
         }
-        // A service that runs for the sake of a route (own proxy, group, exits)
+        // A service that runs for the sake of a route (custom proxy)
         // is not a half-installed DNS layer: the DNS switch is off, and drawing
         // it as `Partial` - which reads as on - made it impossible to switch off
         // while any route kept the service up.
@@ -1556,34 +1468,6 @@ fn apply(ctx: &mut Ctx, cap: Cap, on: bool) {
                 },
             );
         }
-        (Cap::GroupProxy, on) => {
-            if on && !ctx.settings.group_proxy_configured() {
-                ctx.log(Level::Warn, "Enter the group proxy code.");
-                return;
-            }
-            if ctx.settings.group_proxy != on {
-                let mut settings = ctx.settings.clone();
-                settings.group_proxy = on;
-                if !settings.save() {
-                    ctx.log(Level::Err, "Could not save the FREE status.");
-                    return;
-                }
-                ctx.settings = settings;
-            }
-            ctx.log(
-                Level::Ok,
-                if on {
-                    "Group proxy enabled."
-                } else {
-                    "Group proxy disabled."
-                },
-            );
-            if on {
-                ensure_route_carrier(ctx);
-            } else {
-                release_route_carrier(ctx);
-            }
-        }
     }
 }
 
@@ -1604,16 +1488,6 @@ fn enable_all(ctx: &mut Ctx) {
     if !patch_is_on(ctx) {
         apply(ctx, Cap::ClientPatch, true);
     }
-    if crate::paid::antigravity_enabled() {
-        if watchdog_allowed(admin) && !background::is_watchdog_enabled() {
-            apply(ctx, Cap::Watchdog, true);
-        }
-        ctx.log(Level::Ok, "Done. PAID mode is active for Antigravity.");
-        return;
-    }
-    // Nothing but a line in settings.json, so it needs nobody's permission.
-    // The service they ride on is brought up below, with DNS.
-    ctx.settings.group_proxy = ctx.settings.group_proxy_configured();
     let dns_on =
         dns::is_nrpt_applied() && background::is_running() && !background::relay_is_outdated();
     if !dns_on {
@@ -1674,19 +1548,6 @@ fn repair(ctx: &mut Ctx) {
     ctx.log(Level::Ok, "The bypass service was reinstalled and started.");
     #[cfg(windows)]
     {
-        let apps = crate::paid::active_apps();
-        if !apps.is_empty() {
-            match crate::paid_windows::apply_apps(&apps) {
-                Ok(()) => ctx.log(Level::Ok, "PAID protection applied."),
-                Err(error) => ctx.log(
-                    Level::Err,
-                    format!("Could not apply PAID protection: {error}"),
-                ),
-            }
-            if apps.iter().any(|app| app.is_antigravity()) {
-                return;
-            }
-        }
     }
     // DNS is put back only when it was wanted, or when nothing else is: a user
     // running just their own proxy must not get DNS rules from a repair.
@@ -2190,8 +2051,8 @@ fn enable_dns(ctx: &mut Ctx) {
 fn disable_dns(ctx: &mut Ctx) {
     ctx.log(Level::Step, "Disabling DNS bypass");
 
-    // The relay is also the carrier of every route (local proxy, own proxy,
-    // group, exits): it stays while any of them is wanted, and only the rules
+    // The relay is also the carrier of the local and user-provided proxies:
+    // it stays while either is wanted, and only the rules
     // come off.
     let keep_relay = routes_want_relay(&ctx.settings);
 
@@ -2344,14 +2205,14 @@ fn stop_relay(ctx: &mut Ctx) {
 /// Whether something other than the DNS rules needs the relay running: the
 /// proxy listener and every route it serves live inside it.
 fn routes_want_relay(s: &Settings) -> bool {
-    s.local_proxy || routes_want_relay_without_proxy_var(s) || crate::paid::enabled()
+    s.local_proxy || routes_want_relay_without_proxy_var(s)
 }
 
 /// A route that was switched on by itself has to have something to ride on.
 ///
-/// The routes (own proxy, group, exits) are chosen by the local proxy, which
-/// lives in the relay, and the client reaches that proxy by its variable or by
-/// the loopback door. With DNS off neither exists, so a route switched on alone
+/// The custom proxy is chosen by the local proxy, which lives in the relay,
+/// and the client reaches it by its variable or the loopback door. With DNS off
+/// neither exists, so the proxy switched on alone
 /// carried nothing - which is exactly how “custom proxy” "did not work" with the
 /// other ways off. Starts the service and points the client at it; the DNS
 /// rules are not touched.
@@ -2386,10 +2247,7 @@ fn ensure_route_carrier(ctx: &mut Ctx) {
 /// The counterpart: a route went off, and if nothing else wants the service it
 /// goes too. Not while DNS is on - then it is the DNS layer's.
 fn release_route_carrier(ctx: &mut Ctx) {
-    if ctx.settings.dns
-        || routes_want_relay_without_proxy_var(&ctx.settings)
-        || crate::paid::enabled()
-    {
+    if ctx.settings.dns || routes_want_relay_without_proxy_var(&ctx.settings) {
         return;
     }
     if cfg!(target_os = "windows") && !is_admin() {
@@ -2418,7 +2276,7 @@ fn release_route_carrier(ctx: &mut Ctx) {
 /// `routes_want_relay` minus the proxy variable's own wish: a route's carrier
 /// sets that wish itself, so it must not count against letting go of it.
 fn routes_want_relay_without_proxy_var(s: &Settings) -> bool {
-    s.own_proxy_enabled || s.group_proxy_wanted()
+    s.own_proxy_enabled
 }
 
 /// Re-writes the NRPT rules when the pool they name has changed.
@@ -2591,23 +2449,6 @@ fn proxy_saved(ctx: &Ctx, cap: Cap, result: Result<(), String>) {
     (ctx.wake)();
 }
 
-fn set_group_key(ctx: &mut Ctx, text: &str, enable: bool) -> Result<(), String> {
-    crate::group_key::parse_key(text).map_err(|error| error.to_string())?;
-    let mut settings = ctx.settings.clone();
-    settings.group_proxy = enable || settings.group_proxy_wanted();
-    settings.group_key = text.trim().to_string();
-    settings.group_key_at = crate::gate::now_unix();
-    if !settings.save() {
-        return Err("Could not save the group code.".into());
-    }
-    ctx.settings = settings;
-    if ctx.settings.group_proxy_wanted() {
-        apply(ctx, Cap::GroupProxy, true);
-    }
-    ctx.log(Level::Ok, "Key accepted.");
-    Ok(())
-}
-
 fn set_own_proxy(ctx: &mut Ctx, text: &str, enable: bool) -> Result<(), String> {
     let text = text.trim();
     let mut settings = ctx.settings.clone();
@@ -2642,7 +2483,6 @@ fn set_own_proxy(ctx: &mut Ctx, text: &str, enable: bool) -> Result<(), String> 
     // one that draws a region 400 is benched by the watch (G81). Refusing to save
     // it made the user keep a proxy they wanted out of the table altogether.
     upstream::save(&up).map_err(|error| format!("Could not save the proxy: {error}"))?;
-    settings.own_proxy_at = crate::gate::now_unix();
     ctx.settings = settings;
     let saved = ctx.settings.save();
     ctx.log(Level::Ok, format!("Custom proxy enabled: {}", up.display()));
@@ -2816,7 +2656,6 @@ mod tests {
     /// to Windows for scheduled tasks and environment variables.
     #[test]
     fn only_the_switches_that_touch_the_system_pay_for_a_system_scan() {
-        assert_eq!(scan_after(Cap::GroupProxy), Scan::Settings);
         assert_eq!(scan_after(Cap::Dns), Scan::System);
         assert_eq!(scan_after(Cap::LocalProxy), Scan::System);
         assert_eq!(scan_after(Cap::ClientPatch), Scan::Deep);
@@ -2830,7 +2669,6 @@ mod tests {
         assert!(!blank.bypass_on());
         for set in [
             |s: &mut Status| s.own_proxy = State::On,
-            |s: &mut Status| s.group_proxy = State::On,
             |s: &mut Status| s.local_proxy = State::On,
             |s: &mut Status| s.dns = State::On,
         ] {
@@ -2844,12 +2682,10 @@ mod tests {
     /// with it) and the user's own proxy included, or it would draw itself on again.
     #[test]
     fn master_off_takes_every_way_down_and_on_never_picks_the_users_proxy() {
-        let off = bypass_order(false, false);
+        let off = bypass_order(false);
         assert_eq!(off.last(), Some(&Cap::Dns));
-        assert!(off.contains(&Cap::OwnProxy) && off.contains(&Cap::GroupProxy));
-        assert!(!bypass_order(true, false).contains(&Cap::OwnProxy));
-        assert!(!bypass_order(true, false).contains(&Cap::GroupProxy));
-        assert!(bypass_order(true, true).contains(&Cap::GroupProxy));
+        assert!(off.contains(&Cap::OwnProxy));
+        assert!(!bypass_order(true).contains(&Cap::OwnProxy));
     }
 
     /// A service kept up for a route is not a half-installed DNS layer: with the
@@ -2876,7 +2712,6 @@ mod tests {
     fn the_service_is_wanted_while_any_route_is() {
         let mut s = Settings::default();
         s.local_proxy = false;
-        s.group_proxy = false;
         s.own_proxy_enabled = false;
         assert!(!routes_want_relay(&s));
         s.own_proxy_enabled = true;
@@ -2933,9 +2768,7 @@ mod tests {
             dns: State::Off,
             local_proxy: State::Off,
             own_proxy: State::Off,
-            group_proxy: State::Off,
             own_proxy_configured: false,
-            group_proxy_configured: false,
             dns_rotation: State::Off,
             vpn: None,
             own_proxy_text: String::new(),
@@ -2944,8 +2777,6 @@ mod tests {
             relay_running: false,
             rules: false,
             providers: Vec::new(),
-            paid_apps: Vec::new(),
-            paid_restart_needed: Vec::new(),
             relay_egress: None,
         }
     }

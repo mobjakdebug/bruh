@@ -6,9 +6,9 @@
 //! going through us at all - was nowhere on screen. This puts every fact the
 //! window and the relay have into plain text a user can send to the group.
 //!
-//! Nothing secret goes in: paths are masked the way the window shows them, the
-//! built-in exits are named only as “built-in exit” (I46), and the relay's
-//! log - which is included - never names an address of ours in the first place.
+//! Nothing secret goes in: paths are masked the way the window shows them, and
+//! historical route-exit addresses in old log lines are redacted. The included
+//! local relay log never names an address belonging to the application.
 
 use std::fmt::Write as _;
 
@@ -194,20 +194,6 @@ fn status_part(out: &mut String, s: &Status) {
     let _ = writeln!(out, "Automatic patching: {}", onoff(&s.watchdog));
     let _ = writeln!(out, "DNS bypass: {}", onoff(&s.dns));
     let _ = writeln!(out, "Local proxy: {}", onoff(&s.local_proxy));
-    let key_present = if crate::settings::group_key().is_empty() {
-        "no"
-    } else if crate::group::key_rejected() {
-        "present, but rejected by the server (no longer works)"
-    } else {
-        "present"
-    };
-    let _ = writeln!(
-        out,
-        "Group proxy: {}, key: {}, device code: {}",
-        onoff(&s.group_proxy),
-        key_present,
-        crate::hwid::pc_code()
-    );
     let _ = writeln!(out, "Custom proxy: {}", onoff(&s.own_proxy));
     let _ = writeln!(
         out,
@@ -297,19 +283,6 @@ fn relay_part(out: &mut String, r: &Report) {
             "Last model response seen by the service: {} seconds ago, route: {}",
             crate::gate::now_unix().saturating_sub(ok.at),
             non_empty(&ok.route)
-        );
-    }
-    if let Some(err) = &r.last_paid_error {
-        let _ = writeln!(
-            out,
-            "Latest PAID failure: {} seconds ago, host={}, stage={}, status={}, reason={}, connection={} — {}",
-            crate::gate::now_unix().saturating_sub(err.at),
-            err.host,
-            err.stage,
-            err.status,
-            err.reason,
-            err.conn_id,
-            err.summary
         );
     }
     if let Some(e) = &r.last_400 {
@@ -426,9 +399,8 @@ fn mask_addresses(line: &str, configured: Option<&str>) -> String {
             );
         }
     }
-    // Older builds also named a route's exit address when it moved: for the
-    // user's own proxy that is their server, for a built-in exit usually the
-    // exit itself (I46). The country after it stays - it is what the line says.
+    // Older logs also named a route's exit address when it moved. Keep masking
+    // those historical lines, while preserving the country they reported.
     for phrase in [
         "exits via ",
         "changed its exit to ",

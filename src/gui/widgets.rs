@@ -27,7 +27,6 @@ pub const REFRESH: &str = "\u{e148}";
 pub const DNS: &str = "\u{e0eb}";
 pub const SERVER: &str = "\u{e156}";
 pub const PROXY: &str = "\u{e41b}";
-pub const GROUP: &str = "\u{e128}";
 
 pub fn icon_text(icon: &str, label: &str, color: egui::Color32) -> egui::text::LayoutJob {
     let mut job = egui::text::LayoutJob::default();
@@ -273,15 +272,4 @@ pub fn dot(ui: &mut egui::Ui, color: egui::Color32) {
     if ui.is_rect_visible(rect) {
         ui.painter().circle_filled(rect.center(), 4.0, color);
     }
-}
-
-/// Compact pill badge (e.g. FREE / PAID).
-pub fn badge(ui: &mut egui::Ui, text: &str, fill: egui::Color32, ink: egui::Color32) {
-    egui::Frame::new()
-        .fill(fill)
-        .corner_radius(CornerRadius::same(4))
-        .inner_margin(egui::Margin::symmetric(6, 1))
-        .show(ui, |ui| {
-            ui.label(egui::RichText::new(text).size(11.0).strong().color(ink));
-        });
 }

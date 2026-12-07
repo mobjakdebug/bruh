@@ -105,15 +105,6 @@ pub fn run_forever() {
 }
 
 #[cfg(windows)]
-fn repair_paid_bootstrap(install: &Path) {
-    if crate::paid::is_app_active(crate::paid::PaidApp::AntigravityIde) {
-        if let Err(error) = crate::paid_windows::repair_bootstrap(install) {
-            log(&format!("Paid IDE startup settings: {error}"));
-        }
-    }
-}
-
-#[cfg(windows)]
 fn sync_desktop_shortcut(
     updater_active: bool,
     wanted: bool,
@@ -186,8 +177,6 @@ fn run() {
                     for target in targets(inst) {
                         inspect(&target, states.entry(target.clone()).or_default());
                     }
-                    #[cfg(windows)]
-                    repair_paid_bootstrap(inst);
                 }
             }
             thread::sleep(FAST_POLL);
@@ -228,10 +217,6 @@ fn run() {
             for inst in &installs {
                 for target in targets(inst) {
                     inspect(&target, states.entry(target.clone()).or_default());
-                }
-                #[cfg(windows)]
-                if unlock_subticks == 0 {
-                    repair_paid_bootstrap(inst);
                 }
             }
         }

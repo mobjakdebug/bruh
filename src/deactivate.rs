@@ -24,8 +24,8 @@ pub fn run(manual: &[PathBuf]) -> Vec<String> {
         return errors;
     }
     #[cfg(windows)]
-    if crate::paid::enabled() {
-        if let Err(error) = crate::paid_windows::clean() {
+    if crate::legacy_paid::pending() {
+        if let Err(error) = crate::legacy_paid::clean() {
             return vec![error];
         }
     }
